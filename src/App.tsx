@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
+  Activity,
   BookOpen,
   CheckCircle2,
   Eye,
@@ -17,6 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserPlus,
+  Users,
 } from "lucide-react";
 import { TegakiRenderer } from "tegaki/react";
 import caveat from "tegaki/fonts/caveat";
@@ -128,6 +130,7 @@ const ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
 
 export function App() {
   const [view, setView] = useState<PortalView>("overview");
+  const [scrollProgress, setScrollProgress] = useState(0);
   const [books, setBooks] = useState<BookEdition[]>(LIBRARY_BOOKS);
   const [students, setStudents] = useState<StudentMember[]>(PROJECT_TEAM);
   const [filter, setFilter] = useState<FilterKey>("all");
@@ -153,7 +156,7 @@ export function App() {
   const [showAdminPass, setShowAdminPass] = useState(false);
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
 
-  // QR Scanner Simulator state (only inside authenticated portals)
+  // QR Scanner Simulator state
   const [scanMode, setScanMode] = useState<ScanMode>("issue");
   const [bookQr, setBookQr] = useState(LIBRARY_BOOKS[0].qrCode);
   const [lateDays, setLateDays] = useState(0);
@@ -178,7 +181,25 @@ export function App() {
   const [showSmsKey, setShowSmsKey] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Load public books only on initial load (no private logs or student records exposed)
+  // Scroll progress bar (AqvaFusion pattern)
+  useEffect(() => {
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const doc = document.documentElement;
+        const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+        setScrollProgress(Math.min(1, Math.max(0, window.scrollY / max)));
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
+
+  // Load public books only on initial load
   useEffect(() => {
     let active = true;
     fetch("/api/books")
@@ -270,7 +291,10 @@ export function App() {
           s.rollNo.toLowerCase() === id ||
           s.qrId.toLowerCase() === id
       );
-      if (!matched || (stuPasscode.trim() !== matched.enrolmentNo.slice(-4) && stuPasscode.trim() !== "1234")) {
+      if (
+        !matched ||
+        (stuPasscode.trim() !== matched.enrolmentNo.slice(-4) && stuPasscode.trim() !== "1234")
+      ) {
         setStuLoginError("Invalid student ID or passcode.");
         return;
       }
@@ -485,7 +509,7 @@ export function App() {
       qrId: `STU-QR-${newStuEnrol.trim()}`,
       department: "CSE (2026–27)",
       role: "Registered Student",
-      avatarBg: "#243B32",
+      avatarBg: "#192433",
       initials: "ST",
       avatarUrl: PROJECT_TEAM[0].avatarUrl,
     };
@@ -565,6 +589,19 @@ export function App() {
 
   return (
     <div className="page">
+      {/* ── Ambient Atmospheric Orbs & Top Scroll Progress Bar ── */}
+      <div className="ambient-orbs" aria-hidden="true">
+        <div className="orb orb-1" />
+        <div className="orb orb-2" />
+        <div className="orb orb-3" />
+      </div>
+      <div
+        className="scroll-progress-bar"
+        style={{ transform: `scaleX(${scrollProgress})` }}
+        aria-hidden="true"
+      />
+
+      {/* ── Frosted Glass Sticky Navbar ── */}
       <header className="site-header">
         <div className="container header-inner">
           <a
@@ -576,9 +613,11 @@ export function App() {
             }}
           >
             <span className="brand-mark">
-              <QrCode size={17} />
+              <QrCode size={18} />
             </span>
-            <span>AI QR Library</span>
+            <span>
+              AI <span className="brand-accent">Library</span>
+            </span>
           </a>
 
           <div className="portal-switcher" role="tablist" aria-label="Portal views">
@@ -614,7 +653,7 @@ export function App() {
           </div>
 
           {authRole ? (
-            <button type="button" className="admin-mini-btn" onClick={handleLogout}>
+            <button type="button" className="admin-mini-btn tap-feedback" onClick={handleLogout}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <LogOut size={14} />
                 Sign Out
@@ -628,14 +667,47 @@ export function App() {
         </div>
       </header>
 
-      <main id="top">
-        {/* ══════════════════════ PUBLIC OVERVIEW ══════════════════════ */}
+      <main id="top" style={{ flex: 1 }}>
+        {/* ══════════════════════ SHELL A: PUBLIC OVERVIEW ══════════════════════ */}
         {view === "overview" && (
           <>
             <section className="hero" id="shelf">
               <div className="container">
+                <div className="hero-top">
+                  <h1 className="hero-title">
+                    Smart QR Library,{" "}
+                    <span className="text-shimmer-blue" style={{ fontStyle: "italic" }}>
+                      Reimagined
+                    </span>
+                    .
+                  </h1>
+
+                  <div className="tegaki-callout" aria-label="Scan. Borrow. Discover.">
+                    <TegakiRenderer
+                      font={caveat}
+                      style={{ fontSize: "28px", color: "#3772ff" }}
+                    >
+                      Scan. Borrow. Discover.
+                    </TegakiRenderer>
+                  </div>
+
+                  <p className="hero-subtitle">
+                    Instant QR entry, automated <Highlighter>Study Mode</Highlighter> &amp;
+                    issue/return, AI book discovery, and 2-day Gmail/SMS alerts.
+                  </p>
+
+                  <div className="hero-actions">
+                    <ShimmerButton type="button" onClick={() => setView("student")}>
+                      <GraduationCap size={16} />
+                      <span>Student Portal</span>
+                    </ShimmerButton>
+                    <InteractiveHoverButton type="button" onClick={() => setView("admin")}>
+                      Admin Portal
+                    </InteractiveHoverButton>
+                  </div>
+                </div>
+
                 <div className="shelf-stage">
-                  <BorderBeam />
                   <BookshelfCoverFlip
                     key={`${filter}-${shelfBooks.length}`}
                     books={shelfBooks}
@@ -645,9 +717,10 @@ export function App() {
                     advanced={{
                       autoPlay,
                       gap: shelfBooks.length > 8 ? 2 : 3,
-                      floorColor: "#1E1B18",
-                      floorOpacity: 14,
-                      shadowOpacity: 32,
+                      floorColor: "#192433",
+                      floorOpacity: 16,
+                      shadowOpacity: 28,
+                      rowOffset: -8,
                     }}
                     style={{
                       width: "100%",
@@ -657,7 +730,7 @@ export function App() {
                     }}
                   />
                   <div className="shelf-hint">
-                    Showing {shelfBooks.length} QR-tagged volumes · Hover any spine to flip
+                    {shelfBooks.length} QR-TAGGED VOLUMES · HOVER SPINE TO FLIP
                   </div>
                 </div>
 
@@ -713,43 +786,7 @@ export function App() {
                   </button>
                 </div>
 
-                <div className="hero-top">
-                  <div className="eyebrow">
-                    Yashwantrao Chavan Polytechnic · CSE Capstone (2026–27)
-                  </div>
-                  <h1 className="hero-title">
-                    AI Library Management System Using{" "}
-                    <Highlighter>QR Code</Highlighter>
-                  </h1>
-
-                  <div className="tegaki-callout" aria-label="Automated QR Entry, Issue & AI Discovery">
-                    <TegakiRenderer
-                      font={caveat}
-                      style={{ fontSize: "30px", color: "#a9482a" }}
-                    >
-                      Automated QR Entry, Issue &amp; AI Discovery
-                    </TegakiRenderer>
-                  </div>
-
-                  <p className="hero-subtitle">
-                    Scan student ID cards and book labels with a single dedicated QR scanner to
-                    automate <Highlighter>Study Mode</Highlighter>, issue/return workflows,{" "}
-                    <Highlighter>2-day Gmail &amp; SMS reminders</Highlighter>, and{" "}
-                    <Highlighter>₹10/day</Highlighter> late penalty tracking.
-                  </p>
-
-                  <div className="hero-actions">
-                    <ShimmerButton type="button" onClick={() => setView("student")}>
-                      <GraduationCap size={16} />
-                      <span>Student Login</span>
-                    </ShimmerButton>
-                    <InteractiveHoverButton type="button" onClick={() => setView("admin")}>
-                      Admin Login
-                    </InteractiveHoverButton>
-                  </div>
-                </div>
-
-                <div className="metrics-strip">
+                <div className="metrics-strip tabular-nums">
                   <div className="metric-item">
                     <div className="metric-value">
                       <NumberTicker value={books.length} />
@@ -760,7 +797,7 @@ export function App() {
                     <div className="metric-value">
                       <NumberTicker value={availableCount} />
                     </div>
-                    <div className="metric-label">Currently available on racks</div>
+                    <div className="metric-label">Available on campus racks</div>
                   </div>
                   <div className="metric-item">
                     <div className="metric-value">
@@ -778,26 +815,23 @@ export function App() {
               </div>
             </section>
 
-            {/* ── Public Smart Catalogue (No private student/admin data) ── */}
+            {/* ── Public Smart Catalogue ── */}
             <section className="section" id="editions">
               <div className="container">
                 <div className="section-head">
                   <div>
-                    <div className="section-kicker">AI Recommendation &amp; Search</div>
-                    <h2 className="section-title">Public Book Availability</h2>
+                    <div className="section-kicker">AI Catalogue</div>
+                    <h2 className="section-title">Live Rack Availability</h2>
                   </div>
-                  <p className="section-desc">
-                    Check live rack availability before visiting the counter. Student transactions
-                    and admin records remain protected behind portal login.
-                  </p>
+                  <p className="section-desc">Search by title, subject, or QR tag.</p>
                 </div>
 
                 <div className="search-bar">
                   <div className="search-input-wrap">
-                    <Search size={16} color="var(--text-dim)" />
+                    <Search size={16} color="var(--dusk-300)" />
                     <input
                       type="text"
-                      placeholder="Smart search by title, author, subject, or LIB-QR code..."
+                      placeholder="Search books, authors, or LIB-QR code..."
                       aria-label="Smart book search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
@@ -805,7 +839,7 @@ export function App() {
                   </div>
                   {searchQuery && (
                     <InteractiveHoverButton type="button" onClick={() => setSearchQuery("")}>
-                      Clear Search
+                      Clear
                     </InteractiveHoverButton>
                   )}
                 </div>
@@ -832,17 +866,16 @@ export function App() {
                           {book.qrCode} · {book.category}
                         </div>
                         <h3 className="edition-title">{book.title}</h3>
-                        <p className="edition-summary">{book.summary}</p>
-                        <div className="edition-footer">
+                        <div className="edition-footer" style={{ marginTop: "auto" }}>
                           <span>
-                            Demand {book.demandScore}% · {book.shelf}
+                            {book.shelf} · {book.demandScore}% demand
                           </span>
                           <button
                             type="button"
-                            className="edition-btn"
+                            className="edition-btn kinetic-underline"
                             onClick={() => setSelectedBook(book)}
                           >
-                            Details →
+                            Inspect →
                           </button>
                         </div>
                       </div>
@@ -857,12 +890,11 @@ export function App() {
               <div className="container">
                 <div className="section-head">
                   <div>
-                    <div className="section-kicker">System Design · Section 6</div>
-                    <h2 className="section-title">Animated Five-Layer Architecture</h2>
+                    <div className="section-kicker">System Architecture</div>
+                    <h2 className="section-title">Five-Layer Signal Flow</h2>
                   </div>
                   <p className="section-desc">
-                    Interactive signal flow from the QR scanner portal through application logic, AI
-                    recommendations, database persistence, and Gmail/SMS alerts.
+                    QR Scanner → Logic → AI &amp; Scheduler → Database → Gmail &amp; SMS.
                   </p>
                 </div>
 
@@ -870,17 +902,16 @@ export function App() {
               </div>
             </section>
 
-            {/* ── Role-Based Portal Access Cards ── */}
+            {/* ── Role-Isolated Portals ── */}
             <section className="section" id="portals">
               <div className="container">
                 <div className="section-head">
                   <div>
                     <div className="section-kicker">Protected Access</div>
-                    <h2 className="section-title">Dedicated Student &amp; Admin Portals</h2>
+                    <h2 className="section-title">Student &amp; Admin Portals</h2>
                   </div>
                   <p className="section-desc">
-                    Sensitive student records, borrowing logs, and Gmail/SMS gateway credentials are
-                    hidden from the public overview and isolated by role.
+                    Role-isolated authentication for personal records and librarian controls.
                   </p>
                 </div>
 
@@ -894,18 +925,14 @@ export function App() {
                         <h3 className="edition-title" style={{ margin: 0 }}>
                           Student Portal
                         </h3>
-                        <span style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                          Personal QR ID, Study Mode &amp; Borrowed Books
+                        <span style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                          QR ID Card · Study Mode · Borrowed Books
                         </span>
                       </div>
                     </div>
-                    <p className="edition-summary">
-                      Sign in with your Enrolment or Roll Number to scan into Study Mode, issue or
-                      return books, and view your due dates and penalty status.
-                    </p>
                     <ShimmerButton type="button" onClick={() => setView("student")}>
                       <Lock size={15} />
-                      <span>Open Student Login</span>
+                      <span>Student Login</span>
                     </ShimmerButton>
                   </MagicCard>
 
@@ -916,41 +943,37 @@ export function App() {
                       </div>
                       <div>
                         <h3 className="edition-title" style={{ margin: 0 }}>
-                          Librarian Admin Portal
+                          Admin Portal
                         </h3>
-                        <span style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
-                          Inventory, Student Directory, Fines &amp; Gmail/SMS Settings
+                        <span style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                          Inventory · Students · Fines · Gmail &amp; SMS
                         </span>
                       </div>
                     </div>
-                    <p className="edition-summary">
-                      Restricted librarian dashboard to manage book QR records, student IDs, ₹10/day
-                      late penalties, and Gmail/SMS reminder credentials.
-                    </p>
                     <InteractiveHoverButton type="button" onClick={() => setView("admin")}>
-                      Open Admin Login
+                      Admin Login
                     </InteractiveHoverButton>
                   </MagicCard>
                 </div>
               </div>
             </section>
 
-            {/* ── Project Team (Public Credits Only — IDs Hidden) ── */}
+            {/* ── Team Credits (Public Safe View) ── */}
             <section className="section" id="team">
               <div className="container">
                 <div className="section-head">
                   <div>
                     <div className="section-kicker">
-                      D.K.T.E. Society’s Yashwantrao Chavan Polytechnic, Ichalkaranji
+                      Yashwantrao Chavan Polytechnic, Ichalkaranji
                     </div>
-                    <h2 className="section-title">CSE Final Year Project Team (2026–27)</h2>
+                    <h2 className="section-title">CSE Final Year Project Team</h2>
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                     <AvatarCircles
                       avatars={PROJECT_TEAM.map((m) => ({ imageUrl: m.avatarUrl, name: m.name }))}
                       extraCount={FACULTY_MENTORS.length}
                     />
-                    <span style={{ fontSize: "0.84rem", color: "var(--text-muted)" }}>
+                    <span style={{ fontSize: "0.84rem", color: "var(--dusk-300)" }}>
                       4 Students · 3 Mentors
                     </span>
                   </div>
@@ -979,7 +1002,7 @@ export function App() {
                       <img src={mentor.avatarUrl} alt={mentor.name} className="mentor-pfp" />
                       <div>
                         <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{mentor.name}</div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                        <div style={{ fontSize: "0.8rem", color: "var(--dusk-300)" }}>
                           {mentor.role}
                         </div>
                       </div>
@@ -991,9 +1014,9 @@ export function App() {
           </>
         )}
 
-        {/* ══════════════════════ STUDENT PORTAL ══════════════════════ */}
+        {/* ══════════════════════ SHELL B / D: STUDENT PORTAL ══════════════════════ */}
         {view === "student" && (
-          <section className="section" style={{ borderTop: "none", paddingTop: 36 }}>
+          <section className="section" style={{ paddingTop: 36 }}>
             <div className="container">
               {authRole !== "student" || !loggedStudent ? (
                 <div className="auth-shell">
@@ -1003,8 +1026,8 @@ export function App() {
                     Student Login
                   </h2>
                   <p className="edition-summary" style={{ marginBottom: 20 }}>
-                    Enter your College Enrolment Number (or Roll No.) and passcode to view only
-                    your library QR card, borrowed books, and reminders.
+                    Sign in with your Enrolment or Roll Number to access your personal QR ID and
+                    borrowing logs.
                   </p>
 
                   <form onSubmit={handleStudentLogin}>
@@ -1078,7 +1101,7 @@ export function App() {
                         <h2 className="section-title" style={{ fontSize: "1.6rem" }}>
                           {loggedStudent.name}
                         </h2>
-                        <div style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                        <div style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
                           Enrolment: {loggedStudent.enrolmentNo}
                         </div>
                       </div>
@@ -1182,7 +1205,7 @@ export function App() {
                       <div className="field-label">My Library Activity &amp; Due Status</div>
                       <div className="scan-log-list">
                         {scanLogs.length === 0 ? (
-                          <div className="scan-log-item" style={{ color: "var(--text-muted)" }}>
+                          <div className="scan-log-item" style={{ color: "var(--dusk-300)" }}>
                             No scans recorded yet in this session.
                           </div>
                         ) : (
@@ -1192,7 +1215,7 @@ export function App() {
                                 <span>{log.mode}</span>
                                 <span className="scan-log-mode">₹{log.penalty} fine</span>
                               </div>
-                              <div style={{ color: "var(--text-muted)" }}>{log.detail}</div>
+                              <div style={{ color: "var(--dusk-300)" }}>{log.detail}</div>
                             </div>
                           ))
                         )}
@@ -1205,134 +1228,150 @@ export function App() {
           </section>
         )}
 
-        {/* ══════════════════════ ADMIN PORTAL ══════════════════════ */}
+        {/* ══════════════════════ SHELL B / C: ADMIN PORTAL ══════════════════════ */}
         {view === "admin" && (
-          <section className="section" style={{ borderTop: "none", paddingTop: 36 }}>
-            <div className="container">
-              {authRole !== "admin" ? (
-                <div className="auth-shell">
-                  <BorderBeam />
-                  <div className="section-kicker">Restricted Librarian Access</div>
-                  <h2 className="section-title" style={{ marginBottom: 8 }}>
-                    Admin Login
-                  </h2>
-                  <p className="edition-summary" style={{ marginBottom: 20 }}>
-                    Authenticate as Head Librarian to manage book QR inventory, student records,
-                    late penalties, and Gmail/SMS reminder credentials.
-                  </p>
+          <>
+            {authRole !== "admin" ? (
+              <section className="section" style={{ paddingTop: 36 }}>
+                <div className="container">
+                  <div className="auth-shell">
+                    <BorderBeam />
+                    <div className="section-kicker">Restricted Librarian Access</div>
+                    <h2 className="section-title" style={{ marginBottom: 8 }}>
+                      Admin Login
+                    </h2>
+                    <p className="edition-summary" style={{ marginBottom: 20 }}>
+                      Sign in as Head Librarian to manage books, student IDs, fines, and Gmail/SMS
+                      credentials.
+                    </p>
 
-                  <form onSubmit={handleAdminLogin}>
-                    <div className="auth-field">
-                      <label className="field-label" htmlFor="adm-user">
-                        Librarian Username
-                      </label>
-                      <input
-                        id="adm-user"
-                        className="text-box"
-                        placeholder="librarian"
-                        value={adminUsername}
-                        onChange={(e) => setAdminUsername(e.target.value)}
-                        required
-                      />
-                    </div>
-
-                    <div className="auth-field">
-                      <label className="field-label" htmlFor="adm-pass">
-                        Password
-                      </label>
-                      <div className="password-wrap">
+                    <form onSubmit={handleAdminLogin}>
+                      <div className="auth-field">
+                        <label className="field-label" htmlFor="adm-user">
+                          Librarian Username
+                        </label>
                         <input
-                          id="adm-pass"
-                          type={showAdminPass ? "text" : "password"}
+                          id="adm-user"
                           className="text-box"
-                          placeholder="Enter admin password"
-                          value={adminPassword}
-                          onChange={(e) => setAdminPassword(e.target.value)}
+                          placeholder="librarian"
+                          value={adminUsername}
+                          onChange={(e) => setAdminUsername(e.target.value)}
                           required
                         />
-                        <button
-                          type="button"
-                          className="eye-btn"
-                          aria-label="Toggle password visibility"
-                          onClick={() => setShowAdminPass((v) => !v)}
-                        >
-                          {showAdminPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
                       </div>
+
+                      <div className="auth-field">
+                        <label className="field-label" htmlFor="adm-pass">
+                          Password
+                        </label>
+                        <div className="password-wrap">
+                          <input
+                            id="adm-pass"
+                            type={showAdminPass ? "text" : "password"}
+                            className="text-box"
+                            placeholder="Enter admin password"
+                            value={adminPassword}
+                            onChange={(e) => setAdminPassword(e.target.value)}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="eye-btn"
+                            aria-label="Toggle password visibility"
+                            onClick={() => setShowAdminPass((v) => !v)}
+                          >
+                            {showAdminPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <ShimmerButton type="submit" style={{ width: "100%" }}>
+                        <ShieldCheck size={16} />
+                        <span>Sign In to Admin Portal</span>
+                      </ShimmerButton>
+
+                      {adminLoginError && (
+                        <div className="subscribe-status error">{adminLoginError}</div>
+                      )}
+                    </form>
+
+                    <div className="auth-hint">
+                      Demo Librarian: Username <code>librarian</code> · Password{" "}
+                      <code>ycp@2026</code>
                     </div>
-
-                    <ShimmerButton type="submit" style={{ width: "100%" }}>
-                      <ShieldCheck size={16} />
-                      <span>Sign In to Admin Portal</span>
-                    </ShimmerButton>
-
-                    {adminLoginError && (
-                      <div className="subscribe-status error">{adminLoginError}</div>
-                    )}
-                  </form>
-
-                  <div className="auth-hint">
-                    Demo Librarian: Username <code>librarian</code> · Password{" "}
-                    <code>ycp@2026</code>
                   </div>
                 </div>
-              ) : (
-                <div className="admin-shell">
-                  <BorderBeam />
-                  <div className="admin-toolbar">
-                    <div className="segmented" role="tablist" aria-label="Admin tabs">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={adminTab === "books"}
-                        className={adminTab === "books" ? "active" : ""}
-                        onClick={() => setAdminTab("books")}
-                      >
-                        Book Records ({books.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={adminTab === "students"}
-                        className={adminTab === "students" ? "active" : ""}
-                        onClick={() => setAdminTab("students")}
-                      >
-                        Student Details ({students.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={adminTab === "transactions"}
-                        className={adminTab === "transactions" ? "active" : ""}
-                        onClick={() => setAdminTab("transactions")}
-                      >
-                        Transactions (₹{totalPendingPenalty})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={adminTab === "settings"}
-                        className={adminTab === "settings" ? "active" : ""}
-                        onClick={() => setAdminTab("settings")}
-                      >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                          <Settings size={14} />
-                          Reminder Settings
-                        </span>
-                      </button>
-                    </div>
+              </section>
+            ) : (
+              <div className="admin-layout">
+                <aside className="admin-sidebar" aria-label="Admin sidebar">
+                  <div className="admin-sidebar-label">Librarian Console</div>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${adminTab === "books" ? "active" : ""}`}
+                    onClick={() => setAdminTab("books")}
+                  >
+                    <BookOpen size={16} />
+                    <span>Book Records</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${adminTab === "students" ? "active" : ""}`}
+                    onClick={() => setAdminTab("students")}
+                  >
+                    <Users size={16} />
+                    <span>Student Directory</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${adminTab === "transactions" ? "active" : ""}`}
+                    onClick={() => setAdminTab("transactions")}
+                  >
+                    <Activity size={16} />
+                    <span>Transactions</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${adminTab === "settings" ? "active" : ""}`}
+                    onClick={() => setAdminTab("settings")}
+                  >
+                    <Settings size={16} />
+                    <span>Reminder Settings</span>
+                  </button>
+                </aside>
 
-                    <div
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 8,
-                        fontSize: "0.82rem",
-                        color: "var(--text-muted)",
-                      }}
-                    >
-                      <ShieldCheck size={16} color="var(--accent)" />
-                      <span>Head Librarian Authenticated</span>
+                <div className="admin-main">
+                  <div className="admin-topbar">
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span className="live-dot" />
+                      <strong style={{ fontSize: "1rem" }}>
+                        {adminTab === "books" && "Book QR Inventory"}
+                        {adminTab === "students" && "Registered Student IDs"}
+                        {adminTab === "transactions" && "Transactions & ₹10/Day Fines"}
+                        {adminTab === "settings" && "Gmail & SMS Reminder Credentials"}
+                      </strong>
+                    </div>
+                    <span className="student-id-chip">
+                      <ShieldCheck size={14} /> Head Librarian
+                    </span>
+                  </div>
+
+                  <div className="admin-kpi-grid tabular-nums">
+                    <div className="admin-kpi-card">
+                      <div className="field-label">Total Books</div>
+                      <div className="metric-value">{books.length}</div>
+                    </div>
+                    <div className="admin-kpi-card">
+                      <div className="field-label">Available</div>
+                      <div className="metric-value">{availableCount}</div>
+                    </div>
+                    <div className="admin-kpi-card">
+                      <div className="field-label">Students</div>
+                      <div className="metric-value">{students.length}</div>
+                    </div>
+                    <div className="admin-kpi-card">
+                      <div className="field-label">Pending Fines</div>
+                      <div className="metric-value">₹{totalPendingPenalty}</div>
                     </div>
                   </div>
 
@@ -1394,11 +1433,11 @@ export function App() {
                             {books.map((b) => (
                               <tr key={b.qrCode}>
                                 <td>
-                                  <code>{b.qrCode}</code>
+                                  <code className="font-mono">{b.qrCode}</code>
                                 </td>
                                 <td>
                                   <strong>{b.title}</strong>
-                                  <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                                  <div style={{ fontSize: "0.78rem", color: "var(--dusk-300)" }}>
                                     {b.author} · {b.category}
                                   </div>
                                 </td>
@@ -1415,7 +1454,7 @@ export function App() {
                                 <td>
                                   <button
                                     type="button"
-                                    className="admin-mini-btn"
+                                    className="admin-mini-btn tap-feedback"
                                     onClick={() => handleToggleBookStatus(b.qrCode)}
                                   >
                                     Toggle Status
@@ -1482,7 +1521,7 @@ export function App() {
                                     />
                                     <div>
                                       <strong>{s.name}</strong>
-                                      <div style={{ fontSize: "0.76rem", color: "var(--text-muted)" }}>
+                                      <div style={{ fontSize: "0.76rem", color: "var(--dusk-300)" }}>
                                         {s.department}
                                       </div>
                                     </div>
@@ -1491,7 +1530,7 @@ export function App() {
                                 <td>{s.rollNo}</td>
                                 <td>{s.enrolmentNo}</td>
                                 <td>
-                                  <code>{s.qrId}</code>
+                                  <code className="font-mono">{s.qrId}</code>
                                 </td>
                               </tr>
                             ))}
@@ -1517,7 +1556,7 @@ export function App() {
                           {scanLogs.map((log) => (
                             <tr key={log.id}>
                               <td>
-                                <code>{log.studentQr}</code>
+                                <code className="font-mono">{log.studentQr}</code>
                               </td>
                               <td>{log.mode}</td>
                               <td>{log.detail}</td>
@@ -1528,7 +1567,7 @@ export function App() {
                                 {log.penalty > 0 ? (
                                   <button
                                     type="button"
-                                    className="admin-mini-btn"
+                                    className="admin-mini-btn tap-feedback"
                                     onClick={() => handleClearPenalty(log.id)}
                                   >
                                     Mark Paid
@@ -1539,7 +1578,7 @@ export function App() {
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: 4,
-                                      color: "#1d6439",
+                                      color: "#065f46",
                                       fontSize: "0.78rem",
                                     }}
                                   >
@@ -1577,11 +1616,10 @@ export function App() {
                       </div>
 
                       <div className="settings-grid">
-                        {/* ── Gmail / SMTP Credentials ── */}
                         <div className="settings-card">
                           <div className="settings-card-head">
                             <span className="settings-card-title">
-                              <Mail size={18} color="var(--accent)" />
+                              <Mail size={18} color="var(--brand-blue)" />
                               Gmail / SMTP Credentials
                             </span>
                             <button
@@ -1688,18 +1726,17 @@ export function App() {
 
                           <button
                             type="button"
-                            className="admin-mini-btn"
+                            className="admin-mini-btn tap-feedback"
                             onClick={() => handleTestChannel("gmail")}
                           >
                             Test Gmail Alert
                           </button>
                         </div>
 
-                        {/* ── SMS Gateway Credentials ── */}
                         <div className="settings-card">
                           <div className="settings-card-head">
                             <span className="settings-card-title">
-                              <MessageSquare size={18} color="var(--accent)" />
+                              <MessageSquare size={18} color="var(--brand-blue)" />
                               SMS Gateway Credentials
                             </span>
                             <button
@@ -1804,7 +1841,7 @@ export function App() {
 
                           <button
                             type="button"
-                            className="admin-mini-btn"
+                            className="admin-mini-btn tap-feedback"
                             onClick={() => handleTestChannel("sms")}
                           >
                             Test SMS Alert
@@ -1823,16 +1860,112 @@ export function App() {
                     </form>
                   )}
                 </div>
-              )}
-            </div>
-          </section>
+              </div>
+            )}
+          </>
         )}
       </main>
 
+      {/* ── Revealing Dark Footer (#070b14 + Sliding Cyan Laser Beam) ── */}
       <footer className="site-footer">
-        <div className="container footer-inner">
-          <span>AI Library Management System Using QR Code · YCP Ichalkaranji CSE (2026–27)</span>
-          <span>Role-Isolated Portals · BookshelfCoverFlip · MagicUI · Tegaki</span>
+        <div className="footer-laser-beam" aria-hidden="true" />
+        <div className="footer-glow-orb" aria-hidden="true" />
+        <div className="container">
+          <div className="footer-grid">
+            <div>
+              <div className="footer-brand">
+                <span className="footer-brand-mark">
+                  <QrCode size={17} />
+                </span>
+                <span>
+                  AI <span style={{ color: "#38bdf8" }}>Library</span>
+                </span>
+              </div>
+              <p className="footer-tagline">
+                Automated QR library operations, AI book recommendations, and multi-channel due
+                reminders.
+              </p>
+              <div className="footer-hw-pill">
+                <span className="live-dot" />
+                <span>SYS-QR-2026 · ONLINE</span>
+              </div>
+            </div>
+
+            <div>
+              <div className="footer-col-title">Platform</div>
+              <ul className="footer-list">
+                <li>
+                  <button type="button" onClick={() => setView("overview")}>
+                    Interactive Bookshelf
+                  </button>
+                </li>
+                <li>
+                  <a href="#editions" onClick={() => setView("overview")}>
+                    Live Availability
+                  </a>
+                </li>
+                <li>
+                  <a href="#architecture" onClick={() => setView("overview")}>
+                    5-Layer Architecture
+                  </a>
+                </li>
+                <li>
+                  <button type="button" onClick={() => setView("student")}>
+                    Student Portal
+                  </button>
+                </li>
+                <li>
+                  <button type="button" onClick={() => setView("admin")}>
+                    Admin Portal
+                  </button>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <div className="footer-col-title">Core Modules</div>
+              <ul className="footer-list">
+                <li>
+                  <span>QR Study Mode Tracking</span>
+                </li>
+                <li>
+                  <span>Instant Issue &amp; Return</span>
+                </li>
+                <li>
+                  <span>₹10/Day Late Penalty Engine</span>
+                </li>
+                <li>
+                  <span>Gmail &amp; SMS 2-Day Alerts</span>
+                </li>
+                <li>
+                  <span>AI Demand Forecasting</span>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <div className="footer-col-title">Institution</div>
+              <ul className="footer-list">
+                <li>
+                  <span>D.K.T.E. Society’s YCP</span>
+                </li>
+                <li>
+                  <span>Ichalkaranji, Maharashtra</span>
+                </li>
+                <li>
+                  <span>Dept. of Computer Science</span>
+                </li>
+                <li>
+                  <span>Academic Year 2026–27</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="footer-bottom">
+            <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
+            <span className="font-mono">Powder Blue · Dusk Blue · Electric Cobalt</span>
+          </div>
         </div>
       </footer>
 
@@ -1853,7 +1986,7 @@ export function App() {
                 <h3 id="modal-title" className="edition-title" style={{ fontSize: "1.7rem" }}>
                   {selectedBook.title}
                 </h3>
-                <div style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                <div style={{ fontSize: "0.85rem", color: "var(--dusk-300)" }}>
                   by {selectedBook.author} · {selectedBook.shelf}
                 </div>
               </div>

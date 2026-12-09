@@ -24,8 +24,8 @@ interface MagicCardProps {
 export function MagicCard({
   children,
   className = "",
-  gradientColor = "rgba(184, 125, 59, 0.14)",
-  gradientSize = 240,
+  gradientColor = "rgba(55, 114, 255, 0.09)",
+  gradientSize = 260,
   style,
 }: MagicCardProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -181,7 +181,7 @@ export function NumberTicker({
  */
 export function Highlighter({
   children,
-  color = "rgba(217, 165, 90, 0.28)",
+  color = "rgba(55, 114, 255, 0.16)",
 }: {
   children: ReactNode;
   color?: string;
