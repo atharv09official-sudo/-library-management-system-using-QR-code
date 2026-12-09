@@ -24,7 +24,7 @@ interface MagicCardProps {
 export function MagicCard({
   children,
   className = "",
-  gradientColor = "rgba(55, 114, 255, 0.09)",
+  gradientColor = "rgba(239, 35, 60, 0.09)",
   gradientSize = 260,
   style,
 }: MagicCardProps) {
@@ -323,5 +323,164 @@ export function ArchitectureFlow({ layers }: { layers: ArchitectureLayer[] }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * FloatingPolygonsBackground — AqvaFusion 3D wireframe octahedrons & sparkles
+ * Lightweight 3D canvas projection in Powder Blue, Dusk Blue, and Electric Cobalt.
+ */
+export function FloatingPolygonsBackground() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (mq?.matches) return;
+
+    let raf = 0;
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+
+    const onResize = () => {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    };
+    window.addEventListener("resize", onResize);
+
+    // Unit octahedron vertices & edges
+    const VERTS: [number, number, number][] = [
+      [0, 1, 0],
+      [1, 0, 0],
+      [0, 0, 1],
+      [-1, 0, 0],
+      [0, 0, -1],
+      [0, -1, 0],
+    ];
+    const EDGES: [number, number][] = [
+      [0, 1], [0, 2], [0, 3], [0, 4],
+      [5, 1], [5, 2], [5, 3], [5, 4],
+      [1, 2], [2, 3], [3, 4], [4, 1],
+    ];
+    const FACES: [number, number, number][] = [
+      [0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1],
+      [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4],
+    ];
+
+    // 60% Blue, 35% Green, 15% Red distribution
+    const COLORS = [
+      "#3772ff", "#5279ab", "#61a0c5", "#3772ff", "#5279ab", "#8fb8d8",
+      "#2d6a4f", "#52b788", "#40916c", "#74c69d",
+      "#e63946", "#d90429",
+    ];
+    const count = w < 768 ? 6 : 12;
+    const shapes = Array.from({ length: count }, (_, i) => ({
+      x: (i / count + Math.random() * 0.08) * w,
+      y: Math.random() * h,
+      size: 22 + Math.random() * 34,
+      rx: Math.random() * Math.PI * 2,
+      ry: Math.random() * Math.PI * 2,
+      vrx: (Math.random() - 0.5) * 0.008,
+      vry: (Math.random() - 0.5) * 0.011,
+      vy: -0.15 - Math.random() * 0.25,
+      vx: (Math.random() - 0.5) * 0.14,
+      color: COLORS[i % COLORS.length],
+      alpha: 0.14 + Math.random() * 0.16,
+    }));
+
+    const sparkles = Array.from({ length: w < 768 ? 24 : 50 }, () => ({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 1 + Math.random() * 1.6,
+      vy: -0.1 - Math.random() * 0.2,
+      alpha: 0.15 + Math.random() * 0.35,
+    }));
+
+    const draw = () => {
+      ctx.clearRect(0, 0, w, h);
+
+      for (const sp of sparkles) {
+        sp.y += sp.vy;
+        if (sp.y < -10) sp.y = h + 10;
+        ctx.fillStyle = `rgba(45, 106, 79, ${sp.alpha})`;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const s of shapes) {
+        s.rx += s.vrx;
+        s.ry += s.vry;
+        s.y += s.vy;
+        s.x += s.vx;
+        if (s.y < -80) {
+          s.y = h + 80;
+          s.x = Math.random() * w;
+        }
+        if (s.x < -80) s.x = w + 80;
+        if (s.x > w + 80) s.x = -80;
+
+        const cx = Math.cos(s.rx), sx = Math.sin(s.rx);
+        const cy = Math.cos(s.ry), sy = Math.sin(s.ry);
+
+        const proj = VERTS.map(([vx, vy, vz]) => {
+          const x1 = vx * cy - vz * sy;
+          const z1 = vx * sy + vz * cy;
+          const y2 = vy * cx - z1 * sx;
+          const z2 = vy * sx + z1 * cx;
+          const scale = 240 / (240 - z2 * s.size);
+          return [s.x + x1 * s.size * scale, s.y + y2 * s.size * scale] as [number, number];
+        });
+
+        ctx.save();
+        ctx.globalAlpha = s.alpha * 0.45;
+        ctx.fillStyle = s.color;
+        for (const [a, b, c] of FACES) {
+          ctx.beginPath();
+          ctx.moveTo(proj[a][0], proj[a][1]);
+          ctx.lineTo(proj[b][0], proj[b][1]);
+          ctx.lineTo(proj[c][0], proj[c][1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.globalAlpha = s.alpha;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 1.15;
+        for (const [a, b] of EDGES) {
+          ctx.beginPath();
+          ctx.moveTo(proj[a][0], proj[a][1]);
+          ctx.lineTo(proj[b][0], proj[b][1]);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      style={{
+        position: "fixed",
+        inset: 0,
+        width: "100%",
+        height: "100%",
+        pointerEvents: "none",
+      }}
+    />
   );
 }

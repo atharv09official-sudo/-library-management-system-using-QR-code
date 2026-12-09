@@ -23,11 +23,13 @@ import {
 import { TegakiRenderer } from "tegaki/react";
 import caveat from "tegaki/fonts/caveat";
 import BookshelfCoverFlip from "./components/BookshelfCoverFlip";
+import { ShelfPlanter } from "./components/ShelfPlanter";
+import logoSvg from "./assets/logo.svg";
 import {
   ArchitectureFlow,
   AvatarCircles,
   BorderBeam,
-  Highlighter,
+  FloatingPolygonsBackground,
   InteractiveHoverButton,
   MagicCard,
   NumberTicker,
@@ -39,8 +41,6 @@ import type { BookEdition, StudentMember } from "./data/books";
 import "./App.css";
 
 type PortalView = "overview" | "student" | "admin";
-type FilterKey = "all" | "available" | "issued";
-type ImageFitMode = "window" | "full";
 type ScanMode = "study" | "issue" | "return";
 type AdminTab = "books" | "students" | "transactions" | "settings";
 
@@ -133,9 +133,6 @@ export function App() {
   const [scrollProgress, setScrollProgress] = useState(0);
   const [books, setBooks] = useState<BookEdition[]>(LIBRARY_BOOKS);
   const [students, setStudents] = useState<StudentMember[]>(PROJECT_TEAM);
-  const [filter, setFilter] = useState<FilterKey>("all");
-  const [imageFit, setImageFit] = useState<ImageFitMode>("window");
-  const [autoPlay, setAutoPlay] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBook, setSelectedBook] = useState<BookEdition | null>(null);
 
@@ -218,15 +215,9 @@ export function App() {
     };
   }, []);
 
-  const shelfBooks = useMemo(() => {
-    if (filter === "available") return books.filter((b) => b.status === "Available");
-    if (filter === "issued") return books.filter((b) => b.status === "Issued");
-    return books;
-  }, [books, filter]);
-
   const filteredCatalogue = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = shelfBooks.filter(
+    const list = books.filter(
       (b) =>
         !q ||
         b.title.toLowerCase().includes(q) ||
@@ -235,7 +226,7 @@ export function App() {
         b.qrCode.toLowerCase().includes(q)
     );
     return list.sort((a, b) => b.demandScore - a.demandScore);
-  }, [shelfBooks, searchQuery]);
+  }, [books, searchQuery]);
 
   const availableCount = useMemo(
     () => books.filter((b) => b.status === "Available").length,
@@ -589,11 +580,12 @@ export function App() {
 
   return (
     <div className="page">
-      {/* ── Ambient Atmospheric Orbs & Top Scroll Progress Bar ── */}
+      {/* ── Ambient Atmospheric Orbs & 3D Polygons ── */}
       <div className="ambient-orbs" aria-hidden="true">
         <div className="orb orb-1" />
         <div className="orb orb-2" />
         <div className="orb orb-3" />
+        <FloatingPolygonsBackground />
       </div>
       <div
         className="scroll-progress-bar"
@@ -613,7 +605,7 @@ export function App() {
             }}
           >
             <span className="brand-mark">
-              <QrCode size={18} />
+              <img src={logoSvg} alt="AI Library Logo" className="brand-logo-img" />
             </span>
             <span>
               AI <span className="brand-accent">Library</span>
@@ -675,8 +667,8 @@ export function App() {
               <div className="container">
                 <div className="hero-top">
                   <h1 className="hero-title">
-                    Smart QR Library,{" "}
-                    <span className="text-shimmer-blue" style={{ fontStyle: "italic" }}>
+                    Smart <span style={{ color: "#e63946" }}>QR</span> Library,{" "}
+                    <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
                       Reimagined
                     </span>
                     .
@@ -685,16 +677,11 @@ export function App() {
                   <div className="tegaki-callout" aria-label="Scan. Borrow. Discover.">
                     <TegakiRenderer
                       font={caveat}
-                      style={{ fontSize: "28px", color: "#3772ff" }}
+                      style={{ fontSize: "32px", color: "#e63946" }}
                     >
                       Scan. Borrow. Discover.
                     </TegakiRenderer>
                   </div>
-
-                  <p className="hero-subtitle">
-                    Instant QR entry, automated <Highlighter>Study Mode</Highlighter> &amp;
-                    issue/return, AI book discovery, and 2-day Gmail/SMS alerts.
-                  </p>
 
                   <div className="hero-actions">
                     <ShimmerButton type="button" onClick={() => setView("student")}>
@@ -708,19 +695,21 @@ export function App() {
                 </div>
 
                 <div className="shelf-stage">
+                  <ShelfPlanter side="left" />
                   <BookshelfCoverFlip
-                    key={`${filter}-${shelfBooks.length}`}
-                    books={shelfBooks}
-                    imageFit={imageFit}
-                    spineWidth={shelfBooks.length > 8 ? 11 : 14}
+                    key={books.length}
+                    books={books}
+                    size={680}
+                    imageFit="full"
+                    spineWidth={books.length > 8 ? 11.5 : 14}
                     monogram="Q"
                     advanced={{
-                      autoPlay,
-                      gap: shelfBooks.length > 8 ? 2 : 3,
+                      autoPlay: true,
+                      gap: books.length > 8 ? 2.2 : 3,
                       floorColor: "#192433",
                       floorOpacity: 16,
                       shadowOpacity: 28,
-                      rowOffset: -8,
+                      rowOffset: -6,
                     }}
                     style={{
                       width: "100%",
@@ -729,61 +718,7 @@ export function App() {
                       minHeight: 0,
                     }}
                   />
-                  <div className="shelf-hint">
-                    {shelfBooks.length} QR-TAGGED VOLUMES · HOVER SPINE TO FLIP
-                  </div>
-                </div>
-
-                <div className="shelf-controls" aria-label="Bookshelf controls">
-                  <div className="segmented" role="group" aria-label="Availability filter">
-                    <button
-                      type="button"
-                      className={filter === "all" ? "active" : ""}
-                      onClick={() => setFilter("all")}
-                    >
-                      All Books ({books.length})
-                    </button>
-                    <button
-                      type="button"
-                      className={filter === "available" ? "active" : ""}
-                      onClick={() => setFilter("available")}
-                    >
-                      Available ({availableCount})
-                    </button>
-                    <button
-                      type="button"
-                      className={filter === "issued" ? "active" : ""}
-                      onClick={() => setFilter("issued")}
-                    >
-                      Issued ({books.length - availableCount})
-                    </button>
-                  </div>
-
-                  <div className="segmented" role="group" aria-label="Cover fit">
-                    <button
-                      type="button"
-                      className={imageFit === "window" ? "active" : ""}
-                      onClick={() => setImageFit("window")}
-                    >
-                      Framed Cover
-                    </button>
-                    <button
-                      type="button"
-                      className={imageFit === "full" ? "active" : ""}
-                      onClick={() => setImageFit("full")}
-                    >
-                      Full Bleed
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`toggle-chip ${autoPlay ? "active" : ""}`}
-                    onClick={() => setAutoPlay((v) => !v)}
-                  >
-                    <span className="dot" />
-                    <span>Auto-Flip {autoPlay ? "On" : "Off"}</span>
-                  </button>
+                  <ShelfPlanter side="right" />
                 </div>
 
                 <div className="metrics-strip tabular-nums">
@@ -1875,10 +1810,10 @@ export function App() {
             <div>
               <div className="footer-brand">
                 <span className="footer-brand-mark">
-                  <QrCode size={17} />
+                  <img src={logoSvg} alt="AI Library Logo" className="brand-logo-img" />
                 </span>
                 <span>
-                  AI <span style={{ color: "#38bdf8" }}>Library</span>
+                  AI <span style={{ color: "#52b788" }}>Library</span>
                 </span>
               </div>
               <p className="footer-tagline">
@@ -1964,7 +1899,7 @@ export function App() {
 
           <div className="footer-bottom">
             <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
-            <span className="font-mono">Powder Blue · Dusk Blue · Electric Cobalt</span>
+            <span className="font-mono">60% Blue · 35% Green · 15% Red</span>
           </div>
         </div>
       </footer>
