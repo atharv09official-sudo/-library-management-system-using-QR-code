@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Activity,
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   Eye,
@@ -13,6 +14,7 @@ import {
   MessageSquare,
   Plus,
   QrCode,
+  Rocket,
   Search,
   Settings,
   ShieldCheck,
@@ -128,8 +130,32 @@ const ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
   },
 ];
 
+function getViewFromUrl(): PortalView {
+  if (typeof window === "undefined") return "overview";
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  if (
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
+    hash === "#admin-portal" ||
+    params.get("portal") === "admin"
+  ) {
+    return "admin";
+  }
+  if (
+    path === "/student" ||
+    path.startsWith("/student/") ||
+    hash === "#student-portal" ||
+    params.get("portal") === "student"
+  ) {
+    return "student";
+  }
+  return "overview";
+}
+
 export function App() {
-  const [view, setView] = useState<PortalView>("overview");
+  const [view, setViewState] = useState<PortalView>(() => getViewFromUrl());
   const [scrollProgress, setScrollProgress] = useState(0);
   const [books, setBooks] = useState<BookEdition[]>(LIBRARY_BOOKS);
   const [students, setStudents] = useState<StudentMember[]>(PROJECT_TEAM);
@@ -177,6 +203,32 @@ export function App() {
   const [showGmailPass, setShowGmailPass] = useState(false);
   const [showSmsKey, setShowSmsKey] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+
+  const navigate = (nextView: PortalView, sectionId?: string) => {
+    setViewState(nextView);
+    const targetPath =
+      nextView === "admin" ? "/admin" : nextView === "student" ? "/student" : "/";
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath);
+    }
+    if (sectionId && nextView === "overview") {
+      requestAnimationFrame(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth" });
+      });
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  useEffect(() => {
+    const syncFromUrl = () => setViewState(getViewFromUrl());
+    window.addEventListener("popstate", syncFromUrl);
+    window.addEventListener("hashchange", syncFromUrl);
+    return () => {
+      window.removeEventListener("popstate", syncFromUrl);
+      window.removeEventListener("hashchange", syncFromUrl);
+    };
+  }, []);
 
   // Scroll progress bar (AqvaFusion pattern)
   useEffect(() => {
@@ -597,11 +649,11 @@ export function App() {
       <header className="site-header">
         <div className="container header-inner">
           <a
-            href="#top"
+            href="/"
             className="brand"
             onClick={(e) => {
               e.preventDefault();
-              setView("overview");
+              navigate("overview");
             }}
           >
             <span className="brand-mark">
@@ -618,7 +670,7 @@ export function App() {
               role="tab"
               aria-selected={view === "overview"}
               className={view === "overview" ? "active" : ""}
-              onClick={() => setView("overview")}
+              onClick={() => navigate("overview")}
             >
               Overview
             </button>
@@ -627,21 +679,23 @@ export function App() {
               role="tab"
               aria-selected={view === "student"}
               className={view === "student" ? "active" : ""}
-              onClick={() => setView("student")}
+              onClick={() => navigate("student")}
             >
               <GraduationCap size={14} />
               <span>{authRole === "student" ? "Student Portal" : "Student Login"}</span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === "admin"}
-              className={view === "admin" ? "active" : ""}
-              onClick={() => setView("admin")}
-            >
-              <ShieldCheck size={14} />
-              <span>{authRole === "admin" ? "Admin Portal" : "Admin Login"}</span>
-            </button>
+            {authRole === "admin" && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "admin"}
+                className={view === "admin" ? "active" : ""}
+                onClick={() => navigate("admin")}
+              >
+                <ShieldCheck size={14} />
+                <span>Admin Portal</span>
+              </button>
+            )}
           </div>
 
           {authRole ? (
@@ -652,8 +706,8 @@ export function App() {
               </span>
             </button>
           ) : (
-            <InteractiveHoverButton type="button" onClick={() => setView("student")}>
-              Portal Login
+            <InteractiveHoverButton type="button" onClick={() => navigate("student")}>
+              Get Started
             </InteractiveHoverButton>
           )}
         </div>
@@ -684,12 +738,15 @@ export function App() {
                   </div>
 
                   <div className="hero-actions">
-                    <ShimmerButton type="button" onClick={() => setView("student")}>
-                      <GraduationCap size={16} />
-                      <span>Student Portal</span>
+                    <ShimmerButton type="button" onClick={() => navigate("student")}>
+                      <Rocket size={16} />
+                      <span>Get Started</span>
                     </ShimmerButton>
-                    <InteractiveHoverButton type="button" onClick={() => setView("admin")}>
-                      Admin Portal
+                    <InteractiveHoverButton
+                      type="button"
+                      onClick={() => navigate("overview", "editions")}
+                    >
+                      Live Catalogue
                     </InteractiveHoverButton>
                   </div>
                 </div>
@@ -837,62 +894,6 @@ export function App() {
               </div>
             </section>
 
-            {/* ── Role-Isolated Portals ── */}
-            <section className="section" id="portals">
-              <div className="container">
-                <div className="section-head">
-                  <div>
-                    <div className="section-kicker">Protected Access</div>
-                    <h2 className="section-title">Student &amp; Admin Portals</h2>
-                  </div>
-                  <p className="section-desc">
-                    Role-isolated authentication for personal records and librarian controls.
-                  </p>
-                </div>
-
-                <div className="portal-entry-grid">
-                  <MagicCard className="portal-entry-card">
-                    <div className="portal-entry-head">
-                      <div className="portal-icon-box">
-                        <GraduationCap size={22} />
-                      </div>
-                      <div>
-                        <h3 className="edition-title" style={{ margin: 0 }}>
-                          Student Portal
-                        </h3>
-                        <span style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
-                          QR ID Card · Study Mode · Borrowed Books
-                        </span>
-                      </div>
-                    </div>
-                    <ShimmerButton type="button" onClick={() => setView("student")}>
-                      <Lock size={15} />
-                      <span>Student Login</span>
-                    </ShimmerButton>
-                  </MagicCard>
-
-                  <MagicCard className="portal-entry-card">
-                    <div className="portal-entry-head">
-                      <div className="portal-icon-box">
-                        <ShieldCheck size={22} />
-                      </div>
-                      <div>
-                        <h3 className="edition-title" style={{ margin: 0 }}>
-                          Admin Portal
-                        </h3>
-                        <span style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
-                          Inventory · Students · Fines · Gmail &amp; SMS
-                        </span>
-                      </div>
-                    </div>
-                    <InteractiveHoverButton type="button" onClick={() => setView("admin")}>
-                      Admin Login
-                    </InteractiveHoverButton>
-                  </MagicCard>
-                </div>
-              </div>
-            </section>
-
             {/* ── Team Credits (Public Safe View) ── */}
             <section className="section" id="team">
               <div className="container">
@@ -943,6 +944,42 @@ export function App() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            </section>
+
+            {/* ── Bottom Get Started Launch Section ── */}
+            <section className="launch-section" id="get-started">
+              <div className="container">
+                <div className="launch-card">
+                  <BorderBeam />
+                  <div className="launch-copy">
+                    <div className="section-kicker">Launch Campus Library</div>
+                    <h2 className="launch-title">
+                      Ready to explore with instant{" "}
+                      <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
+                        QR Access
+                      </span>
+                      ?
+                    </h2>
+                    <p className="launch-desc">
+                      Sign in with your student ID to enter Study Mode, borrow books, and receive
+                      automated reminders.
+                    </p>
+                  </div>
+
+                  <div className="launch-actions">
+                    <ShimmerButton type="button" onClick={() => navigate("student")}>
+                      <span>Get Started</span>
+                      <ArrowRight size={16} />
+                    </ShimmerButton>
+                    <InteractiveHoverButton
+                      type="button"
+                      onClick={() => navigate("overview", "shelf")}
+                    >
+                      Back to Shelf
+                    </InteractiveHoverButton>
+                  </div>
                 </div>
               </div>
             </section>
@@ -1230,9 +1267,14 @@ export function App() {
                       )}
                     </form>
 
-                    <div className="auth-hint">
-                      Demo Librarian: Username <code>librarian</code> · Password{" "}
-                      <code>ycp@2026</code>
+                    <div style={{ marginTop: 14, textAlign: "center" }}>
+                      <button
+                        type="button"
+                        className="edition-btn"
+                        onClick={() => navigate("overview")}
+                      >
+                        ← Return to Library Overview
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1820,38 +1862,34 @@ export function App() {
                 Automated QR library operations, AI book recommendations, and multi-channel due
                 reminders.
               </p>
-              <div className="footer-hw-pill">
-                <span className="live-dot" />
-                <span>SYS-QR-2026 · ONLINE</span>
-              </div>
             </div>
 
             <div>
               <div className="footer-col-title">Platform</div>
               <ul className="footer-list">
                 <li>
-                  <button type="button" onClick={() => setView("overview")}>
+                  <button type="button" onClick={() => navigate("overview", "shelf")}>
                     Interactive Bookshelf
                   </button>
                 </li>
                 <li>
-                  <a href="#editions" onClick={() => setView("overview")}>
+                  <button type="button" onClick={() => navigate("overview", "editions")}>
                     Live Availability
-                  </a>
+                  </button>
                 </li>
                 <li>
-                  <a href="#architecture" onClick={() => setView("overview")}>
+                  <button type="button" onClick={() => navigate("overview", "architecture")}>
                     5-Layer Architecture
-                  </a>
+                  </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => setView("student")}>
+                  <button type="button" onClick={() => navigate("student")}>
                     Student Portal
                   </button>
                 </li>
                 <li>
-                  <button type="button" onClick={() => setView("admin")}>
-                    Admin Portal
+                  <button type="button" onClick={() => navigate("student")}>
+                    Get Started
                   </button>
                 </li>
               </ul>
@@ -1899,7 +1937,6 @@ export function App() {
 
           <div className="footer-bottom">
             <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
-            <span className="font-mono">60% Blue · 35% Green · 15% Red</span>
           </div>
         </div>
       </footer>

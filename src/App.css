@@ -1732,3 +1732,56 @@
     display: none;
   }
 }
+
+/* ── Bottom Get Started Launch Card ── */
+.launch-section {
+  padding: 20px 0 72px;
+}
+
+.launch-card {
+  position: relative;
+  border-radius: 28px;
+  padding: 48px 40px;
+  background: rgba(244, 250, 248, 0.78);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 18px 48px -8px rgba(19, 36, 56, 0.1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  overflow: hidden;
+}
+
+.launch-copy {
+  max-width: 620px;
+}
+
+.launch-title {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(1.9rem, 3.4vw, 2.7rem);
+  line-height: 1.12;
+  color: var(--dusk-700);
+}
+
+.launch-desc {
+  margin: 0;
+  color: var(--dusk-300);
+  font-size: 0.98rem;
+}
+
+.launch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .launch-card {
+    padding: 32px 24px;
+  }
+}
