@@ -1222,73 +1222,84 @@ export function App() {
         {view === "student" && (
           <>
             {authRole !== "student" || !loggedStudent ? (
-              <section className="section" style={{ paddingTop: 36 }}>
-                <div className="container">
-                  <div className="auth-shell">
-                    <BorderBeam />
-                    <div className="section-kicker">Protected Student Access</div>
-                    <h2 className="section-title" style={{ marginBottom: 8 }}>
-                      Student Login
-                    </h2>
-                    <p className="edition-summary" style={{ marginBottom: 20 }}>
-                      Sign in with your Enrolment or Roll Number to access your personal QR ID,
-                      profile, and borrowing logs.
-                    </p>
+              <section className="brilliant-auth-stage">
+                <div className="brilliant-bg-wordmark" aria-hidden="true">
+                  reading
+                </div>
+                <div className="brilliant-auth-card">
+                  <div className="brilliant-brand-badge">
+                    <img src={logoSvg} alt="AI Library" />
+                  </div>
+                  <h2 className="brilliant-auth-title">Sign in</h2>
+                  <p className="brilliant-auth-sub">Student QR Library Portal</p>
 
-                    <form onSubmit={handleStudentLogin}>
-                      <div className="auth-field">
-                        <label className="field-label" htmlFor="stu-id">
-                          Enrolment No / Roll No
-                        </label>
+                  <form onSubmit={handleStudentLogin}>
+                    <div className="brilliant-input-group">
+                      <input
+                        id="stu-id"
+                        aria-label="Enrolment No or Roll No"
+                        className="brilliant-input"
+                        placeholder="Enrolment or Roll No (e.g. 24)"
+                        value={stuIdentifier}
+                        onChange={(e) => setStuIdentifier(e.target.value)}
+                        required
+                      />
+                      <div className="password-wrap">
                         <input
-                          id="stu-id"
-                          className="text-box"
-                          placeholder="e.g. 24213200137 or 24"
-                          value={stuIdentifier}
-                          onChange={(e) => setStuIdentifier(e.target.value)}
+                          id="stu-pass"
+                          aria-label="Passcode"
+                          type={showStuPass ? "text" : "password"}
+                          className="brilliant-input"
+                          placeholder="Passcode (last 4 digits)"
+                          value={stuPasscode}
+                          onChange={(e) => setStuPasscode(e.target.value)}
                           required
                         />
+                        <button
+                          type="button"
+                          className="eye-btn"
+                          aria-label="Toggle passcode visibility"
+                          onClick={() => setShowStuPass((v) => !v)}
+                        >
+                          {showStuPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
                       </div>
-
-                      <div className="auth-field">
-                        <label className="field-label" htmlFor="stu-pass">
-                          Passcode
-                        </label>
-                        <div className="password-wrap">
-                          <input
-                            id="stu-pass"
-                            type={showStuPass ? "text" : "password"}
-                            className="text-box"
-                            placeholder="Last 4 digits of enrolment"
-                            value={stuPasscode}
-                            onChange={(e) => setStuPasscode(e.target.value)}
-                            required
-                          />
-                          <button
-                            type="button"
-                            className="eye-btn"
-                            aria-label="Toggle passcode visibility"
-                            onClick={() => setShowStuPass((v) => !v)}
-                          >
-                            {showStuPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <ShimmerButton type="submit" style={{ width: "100%" }}>
-                        <GraduationCap size={16} />
-                        <span>Sign In to Student Portal</span>
-                      </ShimmerButton>
-
-                      {stuLoginError && (
-                        <div className="subscribe-status error">{stuLoginError}</div>
-                      )}
-                    </form>
-
-                    <div className="auth-hint">
-                      Demo Student: Roll <code>24</code> or Enrolment <code>24213200137</code> ·
-                      Passcode: <code>0137</code>
                     </div>
+
+                    <button type="submit" className="brilliant-submit-btn">
+                      <span>Sign in</span>
+                    </button>
+
+                    {stuLoginError && (
+                      <div className="subscribe-status error">{stuLoginError}</div>
+                    )}
+                  </form>
+
+                  <div className="brilliant-links-row">
+                    <button
+                      type="button"
+                      className="brilliant-link-btn"
+                      onClick={() => navigate("overview")}
+                    >
+                      Back to shelf
+                    </button>
+                    <span>
+                      Demo ID?{" "}
+                      <button
+                        type="button"
+                        className="brilliant-link-btn"
+                        onClick={() => {
+                          setStuIdentifier("24");
+                          setStuPasscode("0137");
+                        }}
+                      >
+                        Fill Roll 24
+                      </button>
+                    </span>
+                  </div>
+
+                  <div className="brilliant-footer-note">
+                    YCP Smart QR Library · CSE (2026–27) Student Card &amp; Alert Access
                   </div>
                 </div>
               </section>
@@ -2188,78 +2199,81 @@ export function App() {
         {view === "admin" && (
           <>
             {authRole !== "admin" ? (
-              <section className="section" style={{ paddingTop: 36 }}>
-                <div className="container">
-                  <div className="auth-shell">
-                    <BorderBeam />
-                    <div className="section-kicker">Restricted Librarian Access</div>
-                    <h2 className="section-title" style={{ marginBottom: 8 }}>
-                      Admin Login
-                    </h2>
-                    <p className="edition-summary" style={{ marginBottom: 20 }}>
-                      Sign in as Head Librarian to manage books, student IDs, fines, and Gmail/SMS
-                      credentials.
-                    </p>
+              <section className="brilliant-auth-stage">
+                <div className="brilliant-bg-wordmark" aria-hidden="true">
+                  library
+                </div>
+                <div className="brilliant-auth-card">
+                  <div className="brilliant-brand-badge">
+                    <img src={logoSvg} alt="AI Library Admin" />
+                  </div>
+                  <h2 className="brilliant-auth-title">Admin sign in</h2>
+                  <p className="brilliant-auth-sub">Head Librarian Console Access</p>
 
-                    <form onSubmit={handleAdminLogin}>
-                      <div className="auth-field">
-                        <label className="field-label" htmlFor="adm-user">
-                          Librarian Username
-                        </label>
+                  <form onSubmit={handleAdminLogin}>
+                    <div className="brilliant-input-group">
+                      <input
+                        id="adm-user"
+                        aria-label="Librarian Username"
+                        className="brilliant-input"
+                        placeholder="Librarian username"
+                        value={adminUsername}
+                        onChange={(e) => setAdminUsername(e.target.value)}
+                        required
+                      />
+                      <div className="password-wrap">
                         <input
-                          id="adm-user"
-                          className="text-box"
-                          placeholder="librarian"
-                          value={adminUsername}
-                          onChange={(e) => setAdminUsername(e.target.value)}
+                          id="adm-pass"
+                          aria-label="Password"
+                          type={showAdminPass ? "text" : "password"}
+                          className="brilliant-input"
+                          placeholder="Password"
+                          value={adminPassword}
+                          onChange={(e) => setAdminPassword(e.target.value)}
                           required
                         />
+                        <button
+                          type="button"
+                          className="eye-btn"
+                          aria-label="Toggle password visibility"
+                          onClick={() => setShowAdminPass((v) => !v)}
+                        >
+                          {showAdminPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
                       </div>
+                    </div>
 
-                      <div className="auth-field">
-                        <label className="field-label" htmlFor="adm-pass">
-                          Password
-                        </label>
-                        <div className="password-wrap">
-                          <input
-                            id="adm-pass"
-                            type={showAdminPass ? "text" : "password"}
-                            className="text-box"
-                            placeholder="Enter admin password"
-                            value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
-                            required
-                          />
-                          <button
-                            type="button"
-                            className="eye-btn"
-                            aria-label="Toggle password visibility"
-                            onClick={() => setShowAdminPass((v) => !v)}
-                          >
-                            {showAdminPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
-                        </div>
-                      </div>
+                    <button type="submit" className="brilliant-submit-btn">
+                      <span>Sign in</span>
+                    </button>
 
-                      <ShimmerButton type="submit" style={{ width: "100%" }}>
-                        <ShieldCheck size={16} />
-                        <span>Sign In to Admin Portal</span>
-                      </ShimmerButton>
+                    {adminLoginError && (
+                      <div className="subscribe-status error">{adminLoginError}</div>
+                    )}
+                  </form>
 
-                      {adminLoginError && (
-                        <div className="subscribe-status error">{adminLoginError}</div>
-                      )}
-                    </form>
-
-                    <div style={{ marginTop: 14, textAlign: "center" }}>
+                  <div className="brilliant-links-row">
+                    <button
+                      type="button"
+                      className="brilliant-link-btn"
+                      onClick={() => navigate("overview")}
+                    >
+                      Back to shelf
+                    </button>
+                    <span>
+                      Student?{" "}
                       <button
                         type="button"
-                        className="edition-btn"
-                        onClick={() => navigate("overview")}
+                        className="brilliant-link-btn"
+                        onClick={() => navigate("student")}
                       >
-                        ← Return to Library Overview
+                        Student sign in
                       </button>
-                    </div>
+                    </span>
+                  </div>
+
+                  <div className="brilliant-footer-note">
+                    Restricted Librarian Console · Book Issue, User Management &amp; Alerts
                   </div>
                 </div>
               </section>
