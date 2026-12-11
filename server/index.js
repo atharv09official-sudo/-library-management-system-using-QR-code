@@ -282,10 +282,98 @@ const scanLogs = [
   },
 ];
 const STUDENTS = [
-  { rollNo: "04", enrolmentNo: "24213200111", name: "Mamata Kashinath Adake", qrId: "STU-QR-24213200111", department: "CSE (2026–27)", email: "mamata.adake@ycp.edu.in", phone: "+91 98230 00111" },
-  { rollNo: "16", enrolmentNo: "24213200125", name: "Shravni Pravin Dambe", qrId: "STU-QR-24213200125", department: "CSE (2026–27)", email: "shravni.dambe@ycp.edu.in", phone: "+91 98230 00125" },
-  { rollNo: "18", enrolmentNo: "24213200127", name: "Aftab Allauddin Desai", qrId: "STU-QR-24213200127", department: "CSE (2026–27)", email: "aftab.desai@ycp.edu.in", phone: "+91 98230 00127" },
-  { rollNo: "24", enrolmentNo: "24213200137", name: "Ananya Anil Ghosarwade", qrId: "STU-QR-24213200137", department: "CSE (2026–27)", email: "ananya.ghosarwade@ycp.edu.in", phone: "+91 98230 00137" },
+  {
+    rollNo: "04",
+    enrolmentNo: "24213200111",
+    name: "Mamata Kashinath Adake",
+    qrId: "STU-QR-24213200111",
+    department: "Computer Science & Engineering",
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "9.05",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    email: "mamata.adake@ycp.edu.in",
+    phone: "+91 98230 00111",
+    linkedin: "linkedin.com/in/mamata-adake",
+    github: "github.com/mamata-adake",
+    preferredSubjects: "Python, Flask, QR Systems, DBMS",
+    studyModePref: "Morning Quiet Zone",
+    readinessScore: 86,
+    streakDays: 14,
+    points: 420,
+    status: "Active",
+  },
+  {
+    rollNo: "16",
+    enrolmentNo: "24213200125",
+    name: "Shravni Pravin Dambe",
+    qrId: "STU-QR-24213200125",
+    department: "Computer Science & Engineering",
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "8.92",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    email: "shravni.dambe@ycp.edu.in",
+    phone: "+91 98230 00125",
+    linkedin: "linkedin.com/in/shravni-dambe",
+    github: "github.com/shravni-dambe",
+    preferredSubjects: "SQLite, MySQL, SMTP Automation, Networks",
+    studyModePref: "Afternoon Group Study",
+    readinessScore: 84,
+    streakDays: 11,
+    points: 380,
+    status: "Active",
+  },
+  {
+    rollNo: "18",
+    enrolmentNo: "24213200127",
+    name: "Aftab Allauddin Desai",
+    qrId: "STU-QR-24213200127",
+    department: "Computer Science & Engineering",
+    age: 21,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "8.88",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    email: "aftab.desai@ycp.edu.in",
+    phone: "+91 98230 00127",
+    linkedin: "linkedin.com/in/aftab-desai",
+    github: "github.com/aftab-desai",
+    preferredSubjects: "Machine Learning, scikit-learn, Algorithms",
+    studyModePref: "Evening Research",
+    readinessScore: 88,
+    streakDays: 16,
+    points: 460,
+    status: "Active",
+  },
+  {
+    rollNo: "24",
+    enrolmentNo: "24213200137",
+    name: "Ananya Anil Ghosarwade",
+    qrId: "STU-QR-24213200137",
+    department: "Computer Science & Engineering",
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "9.12",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    email: "ananya.ghosarwade@ycp.edu.in",
+    phone: "+91 98230 00137",
+    linkedin: "linkedin.com/in/ananya-ghosarwade",
+    github: "github.com/ananya-ghosarwade",
+    preferredSubjects: "React.js, Node.js, UI Engineering, Operating Systems",
+    studyModePref: "Morning Quiet Zone",
+    readinessScore: 91,
+    streakDays: 19,
+    points: 510,
+    status: "Active",
+  },
 ];
 
 const ADMIN_USER = process.env.ADMIN_USER || "librarian";
@@ -370,7 +458,7 @@ function readBody(req) {
     let raw = "";
     req.on("data", (chunk) => {
       raw += chunk;
-      if (raw.length > 64 * 1024) {
+      if (raw.length > 2 * 1024 * 1024) {
         reject(new Error("Payload too large"));
       }
     });
@@ -488,6 +576,49 @@ const server = http.createServer(async (req, res) => {
         smsEnabled: reminderSettings.sms.enabled,
       },
     });
+    return;
+  }
+
+  if (url.pathname === "/api/student/profile" && (req.method === "PUT" || req.method === "POST")) {
+    const sess = requireRole(req, res, ["student", "admin"]);
+    if (!sess) return;
+    try {
+      const data = JSON.parse((await readBody(req)) || "{}");
+      const targetEnrolment = sess.role === "student" ? sess.user.enrolmentNo : String(data.enrolmentNo || "");
+      const stu = STUDENTS.find((s) => s.enrolmentNo === targetEnrolment);
+      if (!stu) {
+        sendJson(res, 404, { error: "Student record not found." });
+        return;
+      }
+      const allowed = [
+        "name",
+        "age",
+        "year",
+        "semester",
+        "department",
+        "cgpa",
+        "graduationYear",
+        "college",
+        "phone",
+        "email",
+        "linkedin",
+        "github",
+        "preferredSubjects",
+        "studyModePref",
+        "avatarUrl",
+      ];
+      for (const key of allowed) {
+        if (data[key] !== undefined && data[key] !== null) {
+          stu[key] = key === "age" ? Number(data[key]) || stu.age : String(data[key]);
+        }
+      }
+      if (sess.role === "student") {
+        sess.user = stu;
+      }
+      sendJson(res, 200, { ok: true, message: "Profile & PFP updated successfully.", student: stu });
+    } catch {
+      sendJson(res, 400, { error: "Invalid profile payload." });
+    }
     return;
   }
 

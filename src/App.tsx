@@ -3,8 +3,13 @@ import type { FormEvent } from "react";
 import {
   Activity,
   ArrowRight,
+  Award,
+  Bell,
   BookOpen,
+  Camera,
+  Check,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   GraduationCap,
@@ -15,10 +20,12 @@ import {
   Plus,
   QrCode,
   Rocket,
+  Save,
   Search,
   Settings,
   ShieldCheck,
   Sparkles,
+  User,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -44,6 +51,7 @@ import "./App.css";
 
 type PortalView = "overview" | "student" | "admin";
 type ScanMode = "study" | "issue" | "return";
+type StudentTab = "counter" | "profile" | "recommendations" | "alerts";
 type AdminTab = "books" | "students" | "transactions" | "settings";
 
 interface ScanLog {
@@ -166,6 +174,10 @@ export function App() {
   const [authToken, setAuthToken] = useState<string>("");
   const [authRole, setAuthRole] = useState<"student" | "admin" | null>(null);
   const [loggedStudent, setLoggedStudent] = useState<StudentMember | null>(null);
+  const [studentTab, setStudentTab] = useState<StudentTab>("counter");
+  const [profileDraft, setProfileDraft] = useState<StudentMember | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   // Student Login form
   const [stuIdentifier, setStuIdentifier] = useState("");
@@ -317,7 +329,9 @@ export function App() {
       setAuthRole("student");
       const matched =
         students.find((s) => s.enrolmentNo === data.user?.enrolmentNo) || data.user;
-      setLoggedStudent(matched);
+      const merged = { ...matched, ...data.user };
+      setLoggedStudent(merged);
+      setProfileDraft({ ...merged });
 
       const dashRes = await fetch("/api/student/dashboard", {
         headers: { Authorization: `Bearer ${data.token}` },
@@ -344,6 +358,7 @@ export function App() {
       setAuthToken("local-student-token");
       setAuthRole("student");
       setLoggedStudent(matched);
+      setProfileDraft({ ...matched });
     }
   };
 
@@ -405,11 +420,91 @@ export function App() {
     setAuthToken("");
     setAuthRole(null);
     setLoggedStudent(null);
+    setProfileDraft(null);
+    setProfileMsg(null);
     setScanLogs([]);
     setScanFeedback(null);
     setAdminMsg(null);
     setStuPasscode("");
     setAdminPassword("");
+  };
+
+  const handlePfpFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1.5 * 1024 * 1024) {
+      setProfileMsg({ text: "Please select a PFP image under 1.5 MB.", isError: true });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setProfileDraft((d) => (d ? { ...d, avatarUrl: reader.result as string } : d));
+        setProfileMsg({ text: "PFP preview updated — click Save Profile to apply." });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profileDraft) return;
+    setSavingProfile(true);
+    setProfileMsg(null);
+    try {
+      const res = await fetch("/api/student/profile", {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify(profileDraft),
+      });
+      const data = await res.json();
+      if (res.ok && data.student) {
+        const updated = { ...profileDraft, ...data.student };
+        setLoggedStudent(updated);
+        setStudents((prev) =>
+          prev.map((s) => (s.enrolmentNo === updated.enrolmentNo ? updated : s))
+        );
+        setProfileMsg({ text: data.message || "Profile & PFP saved successfully." });
+      } else {
+        setProfileMsg({ text: data?.error || "Unable to save profile.", isError: true });
+      }
+    } catch {
+      setLoggedStudent(profileDraft);
+      setStudents((prev) =>
+        prev.map((s) => (s.enrolmentNo === profileDraft.enrolmentNo ? profileDraft : s))
+      );
+      setProfileMsg({ text: "Profile & PFP updated in current session." });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleDownloadDossier = () => {
+    if (!profileDraft) return;
+    const lines = [
+      "AI QR LIBRARY — STUDENT ACADEMIC & LIBRARY DOSSIER",
+      "====================================================",
+      `Name: ${profileDraft.name}`,
+      `PRN / Enrolment No: ${profileDraft.enrolmentNo}`,
+      `Roll No: ${profileDraft.rollNo} | QR ID: ${profileDraft.qrId}`,
+      `College: ${profileDraft.college || "YCP College of Engineering, Ichalkaranji"}`,
+      `Department: ${profileDraft.department}`,
+      `Year & Semester: ${profileDraft.year || "Third Year"} · ${profileDraft.semester || "Semester 6"}`,
+      `CGPA: ${profileDraft.cgpa || "8.85"} | Batch: ${profileDraft.graduationYear || "2027"}`,
+      `Phone: ${profileDraft.phone || ""} | Email: ${profileDraft.email || ""}`,
+      `LinkedIn: ${profileDraft.linkedin || ""} | GitHub: ${profileDraft.github || ""}`,
+      `Preferred Subjects: ${profileDraft.preferredSubjects || ""}`,
+      `Study Mode Preference: ${profileDraft.studyModePref || ""}`,
+      `Readiness Score: ${profileDraft.readinessScore ?? 88}% | Streak: ${profileDraft.streakDays ?? 14} days`,
+      "====================================================",
+    ].join("\n");
+    const blob = new Blob([lines], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${profileDraft.name.replace(/\s+/g, "_")}_Library_Dossier.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleQrScan = async (e: FormEvent) => {
@@ -988,216 +1083,786 @@ export function App() {
 
         {/* ══════════════════════ SHELL B / D: STUDENT PORTAL ══════════════════════ */}
         {view === "student" && (
-          <section className="section" style={{ paddingTop: 36 }}>
-            <div className="container">
-              {authRole !== "student" || !loggedStudent ? (
-                <div className="auth-shell">
-                  <BorderBeam />
-                  <div className="section-kicker">Protected Student Access</div>
-                  <h2 className="section-title" style={{ marginBottom: 8 }}>
-                    Student Login
-                  </h2>
-                  <p className="edition-summary" style={{ marginBottom: 20 }}>
-                    Sign in with your Enrolment or Roll Number to access your personal QR ID and
-                    borrowing logs.
-                  </p>
+          <>
+            {authRole !== "student" || !loggedStudent ? (
+              <section className="section" style={{ paddingTop: 36 }}>
+                <div className="container">
+                  <div className="auth-shell">
+                    <BorderBeam />
+                    <div className="section-kicker">Protected Student Access</div>
+                    <h2 className="section-title" style={{ marginBottom: 8 }}>
+                      Student Login
+                    </h2>
+                    <p className="edition-summary" style={{ marginBottom: 20 }}>
+                      Sign in with your Enrolment or Roll Number to access your personal QR ID,
+                      profile, and borrowing logs.
+                    </p>
 
-                  <form onSubmit={handleStudentLogin}>
-                    <div className="auth-field">
-                      <label className="field-label" htmlFor="stu-id">
-                        Enrolment No / Roll No
-                      </label>
-                      <input
-                        id="stu-id"
-                        className="text-box"
-                        placeholder="e.g. 24213200137 or 24"
-                        value={stuIdentifier}
-                        onChange={(e) => setStuIdentifier(e.target.value)}
-                        required
-                      />
-                    </div>
-
-                    <div className="auth-field">
-                      <label className="field-label" htmlFor="stu-pass">
-                        Passcode
-                      </label>
-                      <div className="password-wrap">
+                    <form onSubmit={handleStudentLogin}>
+                      <div className="auth-field">
+                        <label className="field-label" htmlFor="stu-id">
+                          Enrolment No / Roll No
+                        </label>
                         <input
-                          id="stu-pass"
-                          type={showStuPass ? "text" : "password"}
+                          id="stu-id"
                           className="text-box"
-                          placeholder="Last 4 digits of enrolment"
-                          value={stuPasscode}
-                          onChange={(e) => setStuPasscode(e.target.value)}
+                          placeholder="e.g. 24213200137 or 24"
+                          value={stuIdentifier}
+                          onChange={(e) => setStuIdentifier(e.target.value)}
                           required
                         />
-                        <button
-                          type="button"
-                          className="eye-btn"
-                          aria-label="Toggle passcode visibility"
-                          onClick={() => setShowStuPass((v) => !v)}
-                        >
-                          {showStuPass ? <EyeOff size={16} /> : <Eye size={16} />}
-                        </button>
                       </div>
+
+                      <div className="auth-field">
+                        <label className="field-label" htmlFor="stu-pass">
+                          Passcode
+                        </label>
+                        <div className="password-wrap">
+                          <input
+                            id="stu-pass"
+                            type={showStuPass ? "text" : "password"}
+                            className="text-box"
+                            placeholder="Last 4 digits of enrolment"
+                            value={stuPasscode}
+                            onChange={(e) => setStuPasscode(e.target.value)}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="eye-btn"
+                            aria-label="Toggle passcode visibility"
+                            onClick={() => setShowStuPass((v) => !v)}
+                          >
+                            {showStuPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <ShimmerButton type="submit" style={{ width: "100%" }}>
+                        <GraduationCap size={16} />
+                        <span>Sign In to Student Portal</span>
+                      </ShimmerButton>
+
+                      {stuLoginError && (
+                        <div className="subscribe-status error">{stuLoginError}</div>
+                      )}
+                    </form>
+
+                    <div className="auth-hint">
+                      Demo Student: Roll <code>24</code> or Enrolment <code>24213200137</code> ·
+                      Passcode: <code>0137</code>
                     </div>
-
-                    <ShimmerButton type="submit" style={{ width: "100%" }}>
-                      <GraduationCap size={16} />
-                      <span>Sign In to Student Portal</span>
-                    </ShimmerButton>
-
-                    {stuLoginError && (
-                      <div className="subscribe-status error">{stuLoginError}</div>
-                    )}
-                  </form>
-
-                  <div className="auth-hint">
-                    Demo Student: Roll <code>24</code> or Enrolment <code>24213200137</code> ·
-                    Passcode: <code>0137</code>
                   </div>
                 </div>
-              ) : (
-                <div>
-                  <div className="student-banner">
-                    <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                      <img
-                        src={loggedStudent.avatarUrl}
-                        alt={loggedStudent.name}
-                        className="team-pfp"
-                      />
-                      <div>
-                        <div className="team-roll">
-                          Roll {loggedStudent.rollNo} · {loggedStudent.department}
-                        </div>
-                        <h2 className="section-title" style={{ fontSize: "1.6rem" }}>
-                          {loggedStudent.name}
-                        </h2>
-                        <div style={{ fontSize: "0.82rem", color: "var(--dusk-300)" }}>
-                          Enrolment: {loggedStudent.enrolmentNo}
-                        </div>
+              </section>
+            ) : (
+              <div className="admin-layout">
+                <aside className="admin-sidebar" aria-label="Student sidebar">
+                  <div className="sidebar-student-card">
+                    <img
+                      src={(profileDraft || loggedStudent).avatarUrl}
+                      alt={loggedStudent.name}
+                      className="sidebar-pfp"
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          fontSize: "0.86rem",
+                          color: "var(--dusk-700)",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {(profileDraft || loggedStudent).name}
                       </div>
-                    </div>
-
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-                      <span className="student-id-chip">
-                        <QrCode size={14} />
-                        {loggedStudent.qrId}
-                      </span>
-                      <span className="student-id-chip">
-                        Alerts: Gmail {settings.gmail.enabled ? "On" : "Off"} · SMS{" "}
-                        {settings.sms.enabled ? "On" : "Off"}
-                      </span>
+                      <div
+                        className="font-mono"
+                        style={{ fontSize: "0.7rem", color: "var(--dusk-300)" }}
+                      >
+                        PRN: {loggedStudent.enrolmentNo}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="scanner-grid">
-                    <MagicCard className="scanner-panel">
-                      <BorderBeam />
-                      <form onSubmit={handleQrScan}>
-                        <div className="field-label">My QR Counter Action</div>
-                        <div className="mode-pills">
-                          <button
-                            type="button"
-                            className={`mode-pill ${scanMode === "study" ? "active" : ""}`}
-                            onClick={() => setScanMode("study")}
-                          >
-                            <BookOpen size={15} />
-                            <span>Study Mode</span>
-                          </button>
-                          <button
-                            type="button"
-                            className={`mode-pill ${scanMode === "issue" ? "active" : ""}`}
-                            onClick={() => setScanMode("issue")}
-                          >
-                            <QrCode size={15} />
-                            <span>Issue Book</span>
-                          </button>
-                          <button
-                            type="button"
-                            className={`mode-pill ${scanMode === "return" ? "active" : ""}`}
-                            onClick={() => setScanMode("return")}
-                          >
-                            <Sparkles size={15} />
-                            <span>Return Book</span>
-                          </button>
+                  <div className="admin-sidebar-label">Student Workspace</div>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${studentTab === "counter" ? "active" : ""}`}
+                    onClick={() => setStudentTab("counter")}
+                  >
+                    <QrCode size={16} />
+                    <span>QR Counter &amp; Logs</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${studentTab === "profile" ? "active" : ""}`}
+                    onClick={() => setStudentTab("profile")}
+                  >
+                    <User size={16} />
+                    <span>My Profile &amp; PFP</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${studentTab === "recommendations" ? "active" : ""}`}
+                    onClick={() => setStudentTab("recommendations")}
+                  >
+                    <Sparkles size={16} />
+                    <span>AI Book Picks</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-nav-btn ${studentTab === "alerts" ? "active" : ""}`}
+                    onClick={() => setStudentTab("alerts")}
+                  >
+                    <Bell size={16} />
+                    <span>Due-Date Alerts</span>
+                  </button>
+                </aside>
+
+                <div className="admin-main">
+                  <div className="admin-topbar">
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span className="live-dot" />
+                      <strong style={{ fontSize: "1rem" }}>
+                        {studentTab === "counter" && "QR Counter & Activity"}
+                        {studentTab === "profile" && "Student Profile, PFP & Academic Records"}
+                        {studentTab === "recommendations" && "AI Personalized Book Recommendations"}
+                        {studentTab === "alerts" && "Gmail & SMS Reminder Preferences"}
+                      </strong>
+                    </div>
+                    <span className="student-id-chip">
+                      <QrCode size={14} />
+                      {loggedStudent.qrId}
+                    </span>
+                  </div>
+
+                  {studentTab === "counter" && (
+                    <div className="scanner-grid">
+                      <MagicCard className="scanner-panel">
+                        <BorderBeam />
+                        <form onSubmit={handleQrScan}>
+                          <div className="field-label">My QR Counter Action</div>
+                          <div className="mode-pills">
+                            <button
+                              type="button"
+                              className={`mode-pill ${scanMode === "study" ? "active" : ""}`}
+                              onClick={() => setScanMode("study")}
+                            >
+                              <BookOpen size={15} />
+                              <span>Study Mode</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`mode-pill ${scanMode === "issue" ? "active" : ""}`}
+                              onClick={() => setScanMode("issue")}
+                            >
+                              <QrCode size={15} />
+                              <span>Issue Book</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`mode-pill ${scanMode === "return" ? "active" : ""}`}
+                              onClick={() => setScanMode("return")}
+                            >
+                              <Sparkles size={15} />
+                              <span>Return Book</span>
+                            </button>
+                          </div>
+
+                          {scanMode !== "study" && (
+                            <div className="auth-field">
+                              <label className="field-label" htmlFor="stu-book-qr">
+                                Select Book QR
+                              </label>
+                              <select
+                                id="stu-book-qr"
+                                className="select-box"
+                                value={bookQr}
+                                onChange={(e) => setBookQr(e.target.value)}
+                              >
+                                {books.map((b) => (
+                                  <option key={b.qrCode} value={b.qrCode}>
+                                    {b.qrCode} — {b.title} ({b.status})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                          {scanMode === "return" && (
+                            <div className="auth-field">
+                              <label className="field-label" htmlFor="stu-late-days">
+                                Overdue Days (₹10/day)
+                              </label>
+                              <input
+                                id="stu-late-days"
+                                type="number"
+                                min={0}
+                                max={60}
+                                className="text-box"
+                                value={lateDays}
+                                onChange={(e) => setLateDays(Number(e.target.value) || 0)}
+                              />
+                            </div>
+                          )}
+
+                          <ShimmerButton type="submit" disabled={scanning}>
+                            <QrCode size={16} />
+                            <span>{scanning ? "Processing..." : "Scan My QR"}</span>
+                          </ShimmerButton>
+
+                          {scanFeedback && (
+                            <div
+                              className={`subscribe-status ${scanFeedback.isError ? "error" : ""}`}
+                            >
+                              {scanFeedback.text}
+                            </div>
+                          )}
+                        </form>
+                      </MagicCard>
+
+                      <MagicCard className="scanner-panel">
+                        <div className="field-label">My Library Activity &amp; Due Status</div>
+                        <div className="scan-log-list">
+                          {scanLogs.length === 0 ? (
+                            <div className="scan-log-item" style={{ color: "var(--dusk-300)" }}>
+                              No scans recorded yet in this session.
+                            </div>
+                          ) : (
+                            scanLogs.map((log) => (
+                              <div className="scan-log-item" key={log.id}>
+                                <div className="scan-log-top">
+                                  <span>{log.mode}</span>
+                                  <span className="scan-log-mode">₹{log.penalty} fine</span>
+                                </div>
+                                <div style={{ color: "var(--dusk-300)" }}>{log.detail}</div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </MagicCard>
+                    </div>
+                  )}
+
+                  {studentTab === "profile" && profileDraft && (
+                    <form onSubmit={handleSaveProfile}>
+                      {/* 1. Profile Picture (PFP) & Identity Hero Banner */}
+                      <div className="pfp-hero-card">
+                        <div className="pfp-identity-left">
+                          <div className="pfp-avatar-wrap">
+                            <img
+                              src={profileDraft.avatarUrl}
+                              alt={profileDraft.name}
+                              className="pfp-avatar-84"
+                            />
+                            <span className="pfp-verified-badge" title="Verified Student ID">
+                              <Check size={14} strokeWidth={3} />
+                            </span>
+                          </div>
+
+                          <div>
+                            <h2 className="section-title" style={{ fontSize: "1.65rem" }}>
+                              {profileDraft.name}
+                            </h2>
+                            <div
+                              className="font-mono"
+                              style={{ fontSize: "0.8rem", color: "var(--dusk-300)", marginTop: 2 }}
+                            >
+                              PRN: {profileDraft.enrolmentNo} · {profileDraft.email}
+                            </div>
+                            <div style={{ fontSize: "0.84rem", color: "var(--dusk-400)", marginTop: 2 }}>
+                              {profileDraft.college || "YCP College of Engineering, Ichalkaranji"} ·{" "}
+                              {profileDraft.studyModePref || "Morning Quiet Zone"}
+                            </div>
+
+                            <div className="pfp-upload-row">
+                              <label className="pfp-upload-label">
+                                <Camera size={13} />
+                                <span>Upload PFP</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  style={{ display: "none" }}
+                                  onChange={handlePfpFileChange}
+                                />
+                              </label>
+                              {PROJECT_TEAM.map((preset) => (
+                                <button
+                                  key={preset.enrolmentNo}
+                                  type="button"
+                                  className="pfp-preset-btn"
+                                  title={`Use ${preset.initials} avatar`}
+                                  onClick={() =>
+                                    setProfileDraft((d) =>
+                                      d ? { ...d, avatarUrl: preset.avatarUrl } : d
+                                    )
+                                  }
+                                >
+                                  <img
+                                    src={preset.avatarUrl}
+                                    alt={preset.initials}
+                                    style={{ width: "100%", height: "100%", display: "block" }}
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         </div>
 
-                        {scanMode !== "study" && (
-                          <div className="auth-field">
-                            <label className="field-label" htmlFor="stu-book-qr">
-                              Select Book QR
-                            </label>
-                            <select
-                              id="stu-book-qr"
-                              className="select-box"
-                              value={bookQr}
-                              onChange={(e) => setBookQr(e.target.value)}
-                            >
-                              {books.map((b) => (
-                                <option key={b.qrCode} value={b.qrCode}>
-                                  {b.qrCode} — {b.title} ({b.status})
-                                </option>
-                              ))}
-                            </select>
+                        <div className="pfp-hero-stats tabular-nums">
+                          <div className="pfp-stat-pill">
+                            <div className="field-label" style={{ marginBottom: 2 }}>
+                              Library Score
+                            </div>
+                            <strong style={{ fontSize: "1.25rem", color: "#3b82f6" }}>
+                              {profileDraft.readinessScore ?? 88}%
+                            </strong>
                           </div>
-                        )}
+                          <div className="pfp-stat-pill">
+                            <div className="field-label" style={{ marginBottom: 2 }}>
+                              Account Status
+                            </div>
+                            <strong style={{ fontSize: "1.05rem", color: "#2d6a4f" }}>
+                              {profileDraft.status || "Active"}
+                            </strong>
+                          </div>
+                          <div className="pfp-stat-pill">
+                            <div className="field-label" style={{ marginBottom: 2 }}>
+                              Reading Streak
+                            </div>
+                            <strong style={{ fontSize: "1.05rem", color: "var(--dusk-700)" }}>
+                              {profileDraft.streakDays ?? 14} days · {profileDraft.points ?? 420} pts
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
 
-                        {scanMode === "return" && (
+                      {profileMsg && (
+                        <div
+                          className={`subscribe-status ${profileMsg.isError ? "error" : ""}`}
+                          style={{ marginBottom: 16, marginTop: 0 }}
+                        >
+                          {profileMsg.text}
+                        </div>
+                      )}
+
+                      <div className="profile-sections-grid">
+                        {/* 2. Academic Standing & University Records */}
+                        <div className="profile-card">
+                          <h3 className="profile-card-title">
+                            <GraduationCap size={18} color="#3b82f6" />
+                            Academic Standing &amp; University Records
+                          </h3>
+
+                          <div className="field-grid">
+                            <div>
+                              <label className="field-label" htmlFor="prof-name">
+                                Full Legal Name
+                              </label>
+                              <input
+                                id="prof-name"
+                                className="text-box"
+                                value={profileDraft.name}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, name: e.target.value } : d))
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-age">
+                                Age (Years)
+                              </label>
+                              <input
+                                id="prof-age"
+                                type="number"
+                                min={16}
+                                max={40}
+                                className="text-box"
+                                value={profileDraft.age ?? 20}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, age: Number(e.target.value) || 20 } : d
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid">
+                            <div>
+                              <label className="field-label" htmlFor="prof-prn">
+                                University PRN / Enrolment
+                              </label>
+                              <input
+                                id="prof-prn"
+                                className="text-box"
+                                value={profileDraft.enrolmentNo}
+                                readOnly
+                              />
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-cgpa">
+                                Cumulative CGPA
+                              </label>
+                              <input
+                                id="prof-cgpa"
+                                className="text-box"
+                                value={profileDraft.cgpa ?? "8.85"}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, cgpa: e.target.value } : d))
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid">
+                            <div>
+                              <label className="field-label" htmlFor="prof-year">
+                                Academic Year
+                              </label>
+                              <select
+                                id="prof-year"
+                                className="select-box"
+                                value={profileDraft.year ?? "Third Year"}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, year: e.target.value } : d))
+                                }
+                              >
+                                <option value="First Year">First Year</option>
+                                <option value="Second Year">Second Year</option>
+                                <option value="Third Year">Third Year</option>
+                                <option value="Final Year">Final Year</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-sem">
+                                Current Semester
+                              </label>
+                              <select
+                                id="prof-sem"
+                                className="select-box"
+                                value={profileDraft.semester ?? "Semester 6"}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, semester: e.target.value } : d
+                                  )
+                                }
+                              >
+                                {[
+                                  "Semester 1",
+                                  "Semester 2",
+                                  "Semester 3",
+                                  "Semester 4",
+                                  "Semester 5",
+                                  "Semester 6",
+                                  "Semester 7",
+                                  "Semester 8",
+                                ].map((sem) => (
+                                  <option key={sem} value={sem}>
+                                    {sem}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="field-grid" style={{ marginBottom: 0 }}>
+                            <div>
+                              <label className="field-label" htmlFor="prof-dept">
+                                Department / Discipline
+                              </label>
+                              <select
+                                id="prof-dept"
+                                className="select-box"
+                                value={profileDraft.department}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, department: e.target.value } : d
+                                  )
+                                }
+                              >
+                                <option value="Computer Science & Engineering">
+                                  Computer Science &amp; Engineering
+                                </option>
+                                <option value="Information Technology">Information Technology</option>
+                                <option value="Electronics & Telecommunication">
+                                  Electronics &amp; Telecommunication
+                                </option>
+                                <option value="Artificial Intelligence & Data Science">
+                                  Artificial Intelligence &amp; Data Science
+                                </option>
+                                <option value="Mechanical Engineering">Mechanical Engineering</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-batch">
+                                Graduation Batch
+                              </label>
+                              <input
+                                id="prof-batch"
+                                className="text-box"
+                                value={profileDraft.graduationYear ?? "2027"}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, graduationYear: e.target.value } : d
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 3. Contact Channels, Study Preferences & College */}
+                        <div className="profile-card">
+                          <h3 className="profile-card-title">
+                            <Mail size={18} color="#3b82f6" />
+                            Contact Channels &amp; Library Preferences
+                          </h3>
+
                           <div className="auth-field">
-                            <label className="field-label" htmlFor="stu-late-days">
-                              Overdue Days (₹10/day)
+                            <label className="field-label" htmlFor="prof-college">
+                              College / Institution Name
                             </label>
                             <input
-                              id="stu-late-days"
-                              type="number"
-                              min={0}
-                              max={60}
+                              id="prof-college"
                               className="text-box"
-                              value={lateDays}
-                              onChange={(e) => setLateDays(Number(e.target.value) || 0)}
+                              value={
+                                profileDraft.college ?? "YCP College of Engineering, Ichalkaranji"
+                              }
+                              onChange={(e) =>
+                                setProfileDraft((d) => (d ? { ...d, college: e.target.value } : d))
+                              }
                             />
                           </div>
-                        )}
 
-                        <ShimmerButton type="submit" disabled={scanning}>
-                          <QrCode size={16} />
-                          <span>{scanning ? "Processing..." : "Scan My QR"}</span>
-                        </ShimmerButton>
-
-                        {scanFeedback && (
-                          <div className={`subscribe-status ${scanFeedback.isError ? "error" : ""}`}>
-                            {scanFeedback.text}
-                          </div>
-                        )}
-                      </form>
-                    </MagicCard>
-
-                    <MagicCard className="scanner-panel">
-                      <div className="field-label">My Library Activity &amp; Due Status</div>
-                      <div className="scan-log-list">
-                        {scanLogs.length === 0 ? (
-                          <div className="scan-log-item" style={{ color: "var(--dusk-300)" }}>
-                            No scans recorded yet in this session.
-                          </div>
-                        ) : (
-                          scanLogs.map((log) => (
-                            <div className="scan-log-item" key={log.id}>
-                              <div className="scan-log-top">
-                                <span>{log.mode}</span>
-                                <span className="scan-log-mode">₹{log.penalty} fine</span>
-                              </div>
-                              <div style={{ color: "var(--dusk-300)" }}>{log.detail}</div>
+                          <div className="field-grid">
+                            <div>
+                              <label className="field-label" htmlFor="prof-phone">
+                                Primary Contact Number
+                              </label>
+                              <input
+                                id="prof-phone"
+                                className="text-box"
+                                value={profileDraft.phone ?? ""}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, phone: e.target.value } : d))
+                                }
+                              />
                             </div>
-                          ))
-                        )}
+                            <div>
+                              <label className="field-label" htmlFor="prof-email">
+                                Official University Email
+                              </label>
+                              <input
+                                id="prof-email"
+                                type="email"
+                                className="text-box"
+                                value={profileDraft.email ?? ""}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, email: e.target.value } : d))
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid">
+                            <div>
+                              <label className="field-label" htmlFor="prof-linkedin">
+                                LinkedIn Profile URL
+                              </label>
+                              <input
+                                id="prof-linkedin"
+                                className="text-box"
+                                value={profileDraft.linkedin ?? ""}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, linkedin: e.target.value } : d
+                                  )
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-github">
+                                GitHub / Portfolio URL
+                              </label>
+                              <input
+                                id="prof-github"
+                                className="text-box"
+                                value={profileDraft.github ?? ""}
+                                onChange={(e) =>
+                                  setProfileDraft((d) => (d ? { ...d, github: e.target.value } : d))
+                                }
+                              />
+                            </div>
+                          </div>
+
+                          <div className="field-grid" style={{ marginBottom: 0 }}>
+                            <div>
+                              <label className="field-label" htmlFor="prof-subjects">
+                                Preferred Technical Subjects
+                              </label>
+                              <input
+                                id="prof-subjects"
+                                className="text-box"
+                                value={profileDraft.preferredSubjects ?? ""}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, preferredSubjects: e.target.value } : d
+                                  )
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="prof-study-pref">
+                                Study Mode Preference
+                              </label>
+                              <select
+                                id="prof-study-pref"
+                                className="select-box"
+                                value={profileDraft.studyModePref ?? "Morning Quiet Zone"}
+                                onChange={(e) =>
+                                  setProfileDraft((d) =>
+                                    d ? { ...d, studyModePref: e.target.value } : d
+                                  )
+                                }
+                              >
+                                <option value="Morning Quiet Zone">Morning Quiet Zone</option>
+                                <option value="Afternoon Group Study">Afternoon Group Study</option>
+                                <option value="Evening Research">Evening Research</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    </MagicCard>
-                  </div>
+
+                      {/* 4. Verified Competency Badges & Save/Download Actions */}
+                      <div className="profile-card" style={{ marginBottom: 18 }}>
+                        <h3 className="profile-card-title">
+                          <Award size={18} color="#2d6a4f" />
+                          Verified Library Badges &amp; Dossier
+                        </h3>
+                        <div className="badge-chip-row" style={{ marginBottom: 18 }}>
+                          {(
+                            profileDraft.badges || [
+                              { title: "Consistent Reader", level: "Mastery Level" },
+                              { title: "Zero-Fine Streak", level: "Gold Level" },
+                              { title: "QR Counter Pro", level: "Verified" },
+                            ]
+                          ).map((badge) => (
+                            <span className="badge-chip" key={badge.title}>
+                              <CheckCircle2 size={15} color="#10b981" />
+                              <span>{badge.title}</span>
+                              <span className="badge-chip-level">{badge.level}</span>
+                            </span>
+                          ))}
+                        </div>
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                          <ShimmerButton type="submit" disabled={savingProfile}>
+                            <Save size={15} />
+                            <span>
+                              {savingProfile ? "Saving Profile..." : "Save Profile & PFP"}
+                            </span>
+                          </ShimmerButton>
+                          <InteractiveHoverButton type="button" onClick={handleDownloadDossier}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              <Download size={14} /> Download Dossier
+                            </span>
+                          </InteractiveHoverButton>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+
+                  {studentTab === "recommendations" && (
+                    <div className="editions-grid">
+                      {books
+                        .slice()
+                        .sort((a, b) => b.demandScore - a.demandScore)
+                        .slice(0, 8)
+                        .map((book) => (
+                          <MagicCard key={book.id}>
+                            <div className="edition-card-body">
+                              <div className="edition-swatch-row">
+                                <div
+                                  className="edition-swatch"
+                                  style={{ backgroundColor: book.spineColor }}
+                                  aria-hidden="true"
+                                />
+                                <span
+                                  className={`status-badge ${
+                                    book.status === "Available" ? "available" : "issued"
+                                  }`}
+                                >
+                                  {book.status}
+                                </span>
+                              </div>
+                              <div className="edition-category">
+                                {book.qrCode} · AI Match {book.demandScore}%
+                              </div>
+                              <h3 className="edition-title">{book.title}</h3>
+                              <div className="edition-footer" style={{ marginTop: "auto" }}>
+                                <span>{book.shelf}</span>
+                                <button
+                                  type="button"
+                                  className="edition-btn"
+                                  onClick={() => {
+                                    setBookQr(book.qrCode);
+                                    setScanMode("issue");
+                                    setStudentTab("counter");
+                                  }}
+                                >
+                                  Issue via QR →
+                                </button>
+                              </div>
+                            </div>
+                          </MagicCard>
+                        ))}
+                    </div>
+                  )}
+
+                  {studentTab === "alerts" && (
+                    <div className="settings-grid">
+                      <div className="settings-card">
+                        <div className="settings-card-head">
+                          <span className="settings-card-title">
+                            <Mail size={18} color="#3b82f6" />
+                            Gmail Due Reminders
+                          </span>
+                          <span className="status-badge available">
+                            {settings.gmail.enabled ? "Active" : "Paused"}
+                          </span>
+                        </div>
+                        <p className="edition-summary">
+                          Automatic Gmail alerts are dispatched{" "}
+                          <strong>{settings.leadDays} days</strong> before any issued book&apos;s
+                          return deadline to <code>{loggedStudent.email}</code>.
+                        </p>
+                      </div>
+
+                      <div className="settings-card">
+                        <div className="settings-card-head">
+                          <span className="settings-card-title">
+                            <MessageSquare size={18} color="#2d6a4f" />
+                            SMS Due Reminders
+                          </span>
+                          <span className="status-badge available">
+                            {settings.sms.enabled ? "Active" : "Paused"}
+                          </span>
+                        </div>
+                        <p className="edition-summary">
+                          SMS reminders are queued to <code>{loggedStudent.phone}</code> to prevent
+                          the ₹10/day late-return penalty.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </section>
+              </div>
+            )}
+          </>
         )}
 
         {/* ══════════════════════ SHELL B / C: ADMIN PORTAL ══════════════════════ */}

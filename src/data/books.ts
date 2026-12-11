@@ -29,6 +29,23 @@ export interface StudentMember {
   avatarBg: string;
   initials: string;
   avatarUrl: string;
+  age?: number;
+  year?: string;
+  semester?: string;
+  cgpa?: string;
+  graduationYear?: string;
+  college?: string;
+  phone?: string;
+  email?: string;
+  linkedin?: string;
+  github?: string;
+  preferredSubjects?: string;
+  studyModePref?: string;
+  readinessScore?: number;
+  streakDays?: number;
+  points?: number;
+  status?: "Active" | "Detained" | "Archived";
+  badges?: { title: string; level: string }[];
 }
 
 function makeAvatarDataUri(initials: string, bg: string, fg = "#FCF9F2"): string {
@@ -42,44 +59,128 @@ export const PROJECT_TEAM: StudentMember[] = [
     enrolmentNo: "24213200111",
     name: "Mamata Kashinath Adake",
     qrId: "STU-QR-24213200111",
-    department: "CSE (2026–27)",
+    department: "Computer Science & Engineering",
     role: "QR & Backend Module",
     avatarBg: "#1E2A3A",
     initials: "MA",
     avatarUrl: makeAvatarDataUri("MA", "#1E2A3A"),
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "9.05",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    phone: "+91 98230 00111",
+    email: "mamata.adake@ycp.edu.in",
+    linkedin: "linkedin.com/in/mamata-adake",
+    github: "github.com/mamata-adake",
+    preferredSubjects: "Python, Flask, QR Systems, DBMS",
+    studyModePref: "Morning Quiet Zone",
+    readinessScore: 86,
+    streakDays: 14,
+    points: 420,
+    status: "Active",
+    badges: [
+      { title: "Consistent Reader", level: "Mastery Level" },
+      { title: "Zero-Fine Streak", level: "Gold Level" },
+      { title: "QR Counter Pro", level: "Verified" },
+    ],
   },
   {
     rollNo: "16",
     enrolmentNo: "24213200125",
     name: "Shravni Pravin Dambe",
     qrId: "STU-QR-24213200125",
-    department: "CSE (2026–27)",
+    department: "Computer Science & Engineering",
     role: "Database & Alerts",
     avatarBg: "#A9482A",
     initials: "SD",
     avatarUrl: makeAvatarDataUri("SD", "#A9482A"),
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "8.92",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    phone: "+91 98230 00125",
+    email: "shravni.dambe@ycp.edu.in",
+    linkedin: "linkedin.com/in/shravni-dambe",
+    github: "github.com/shravni-dambe",
+    preferredSubjects: "SQLite, MySQL, SMTP Automation, Networks",
+    studyModePref: "Afternoon Group Study",
+    readinessScore: 84,
+    streakDays: 11,
+    points: 380,
+    status: "Active",
+    badges: [
+      { title: "Consistent Reader", level: "Mastery Level" },
+      { title: "Zero-Fine Streak", level: "Gold Level" },
+      { title: "Database Architect", level: "Verified" },
+    ],
   },
   {
     rollNo: "18",
     enrolmentNo: "24213200127",
     name: "Aftab Allauddin Desai",
     qrId: "STU-QR-24213200127",
-    department: "CSE (2026–27)",
+    department: "Computer Science & Engineering",
     role: "AI Recommendation Engine",
     avatarBg: "#243B32",
     initials: "AD",
     avatarUrl: makeAvatarDataUri("AD", "#243B32"),
+    age: 21,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "8.88",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    phone: "+91 98230 00127",
+    email: "aftab.desai@ycp.edu.in",
+    linkedin: "linkedin.com/in/aftab-desai",
+    github: "github.com/aftab-desai",
+    preferredSubjects: "Machine Learning, scikit-learn, Algorithms",
+    studyModePref: "Evening Research",
+    readinessScore: 88,
+    streakDays: 16,
+    points: 460,
+    status: "Active",
+    badges: [
+      { title: "AI Discovery Pioneer", level: "Mastery Level" },
+      { title: "Zero-Fine Streak", level: "Gold Level" },
+      { title: "Research Scholar", level: "Verified" },
+    ],
   },
   {
     rollNo: "24",
     enrolmentNo: "24213200137",
     name: "Ananya Anil Ghosarwade",
     qrId: "STU-QR-24213200137",
-    department: "CSE (2026–27)",
+    department: "Computer Science & Engineering",
     role: "UI/UX & Admin Portal",
     avatarBg: "#6B2D26",
     initials: "AG",
     avatarUrl: makeAvatarDataUri("AG", "#6B2D26"),
+    age: 20,
+    year: "Third Year",
+    semester: "Semester 6",
+    cgpa: "9.12",
+    graduationYear: "2027",
+    college: "YCP College of Engineering, Ichalkaranji",
+    phone: "+91 98230 00137",
+    email: "ananya.ghosarwade@ycp.edu.in",
+    linkedin: "linkedin.com/in/ananya-ghosarwade",
+    github: "github.com/ananya-ghosarwade",
+    preferredSubjects: "React.js, Node.js, UI Engineering, Operating Systems",
+    studyModePref: "Morning Quiet Zone",
+    readinessScore: 91,
+    streakDays: 19,
+    points: 510,
+    status: "Active",
+    badges: [
+      { title: "Consistent Reader", level: "Mastery Level" },
+      { title: "Zero-Fine Streak", level: "Executive Level" },
+      { title: "UI Craft Champion", level: "Verified" },
+    ],
   },
 ];
 
