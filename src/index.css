@@ -1,10 +1,10 @@
 :root {
   /* ── 60% Blue · 35% Green · 15% Red Premium Palette ── */
   /* 60% Blue: Atmospheric Canvas & Deep Navy Ink */
-  --powder-50: #eaf2f7;
-  --powder-100: #d5e6f2;
-  --powder-200: #bdd6ea;
-  --powder-400: #8fb8d8;
+  --powder-50: #f3efe4;
+  --powder-100: #ebe4d4;
+  --powder-200: #dfebe4;
+  --powder-400: #99cbb0;
 
   --dusk-50: #d4e1ee;
   --dusk-100: #a4bdd6;
@@ -63,7 +63,7 @@ body {
   min-height: 100dvh;
   width: 100%;
   overflow-x: hidden;
-  background: radial-gradient(ellipse at 50% 18%, #f4f9fc 0%, #eaf2f7 52%, #d4e6f2 100%);
+  background: radial-gradient(ellipse at 50% 18%, #fcf9f2 0%, #f3efe4 52%, #e4eee8 100%);
   color: var(--text);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
@@ -96,9 +96,9 @@ select {
   }
 }
 
-/* ── Frosted Borderless Glassmorphism & Elevation ── */
+/* ── Frosted Creamy Borderless Glassmorphism & Elevation ── */
 .glass-panel {
-  background: rgba(244, 250, 248, 0.76);
+  background: rgba(253, 250, 243, 0.82);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: none;
@@ -106,7 +106,7 @@ select {
 }
 
 .glass-card {
-  background: rgba(242, 249, 246, 0.72);
+  background: rgba(252, 249, 242, 0.78);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: none;
@@ -115,7 +115,7 @@ select {
 }
 
 .glass-card:hover {
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 253, 249, 0.95);
   transform: translateY(-3px);
   box-shadow: 0 18px 40px -6px rgba(19, 36, 56, 0.12);
 }

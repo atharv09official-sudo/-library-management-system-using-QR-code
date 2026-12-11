@@ -781,15 +781,50 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: "Name, Roll No, and Enrolment No are required." });
         return;
       }
+      if (STUDENTS.some((s) => s.enrolmentNo === enrolmentNo)) {
+        sendJson(res, 409, { error: `Enrolment ${enrolmentNo} already exists.` });
+        return;
+      }
       const student = {
         rollNo,
         enrolmentNo,
         name,
         qrId: `STU-QR-${enrolmentNo}`,
-        department: "CSE (2026–27)",
+        department: String(data.department || "Computer Science & Engineering").trim(),
+        age: Number(data.age) || 20,
+        year: String(data.year || "Third Year").trim(),
+        semester: String(data.semester || "Semester 6").trim(),
+        cgpa: String(data.cgpa || "8.50").trim(),
+        graduationYear: String(data.graduationYear || "2027").trim(),
+        college: String(data.college || "YCP College of Engineering, Ichalkaranji").trim(),
+        email: String(data.email || `${name.toLowerCase().replace(/\s+/g, ".")}@ycp.edu.in`).trim(),
+        phone: String(data.phone || "+91 98230 00000").trim(),
+        role: String(data.role || "Student").trim(),
+        status: "Active",
+        readinessScore: 80,
+        streakDays: 1,
+        points: 50,
       };
       STUDENTS.push(student);
       sendJson(res, 201, { ok: true, student, students: STUDENTS });
+    } catch {
+      sendJson(res, 400, { error: "Invalid JSON payload." });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/admin/students/status" && req.method === "POST") {
+    if (!requireRole(req, res, ["admin"])) return;
+    try {
+      const data = JSON.parse((await readBody(req)) || "{}");
+      const enrolmentNo = String(data.enrolmentNo || "").trim();
+      const stu = STUDENTS.find((s) => s.enrolmentNo === enrolmentNo);
+      if (!stu) {
+        sendJson(res, 404, { error: "User not found." });
+        return;
+      }
+      stu.status = stu.status === "Detained" ? "Active" : "Detained";
+      sendJson(res, 200, { ok: true, student: stu, students: STUDENTS });
     } catch {
       sendJson(res, 400, { error: "Invalid JSON payload." });
     }

@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Activity,
+  ArrowLeftRight,
   ArrowRight,
   Award,
+  Ban,
   Bell,
   BookOpen,
   Camera,
+  Calendar,
   Check,
   CheckCircle2,
   Download,
@@ -26,13 +29,16 @@ import {
   ShieldCheck,
   Sparkles,
   User,
+  UserCheck,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import { TegakiRenderer } from "tegaki/react";
 import caveat from "tegaki/fonts/caveat";
 import BookshelfCoverFlip from "./components/BookshelfCoverFlip";
 import { ShelfPlanter } from "./components/ShelfPlanter";
+import { KeptActivityChart, KeptTickMeter } from "./components/KeptDashboardWidgets";
 import logoSvg from "./assets/logo.svg";
 import {
   ArchitectureFlow,
@@ -52,7 +58,7 @@ import "./App.css";
 type PortalView = "overview" | "student" | "admin";
 type ScanMode = "study" | "issue" | "return";
 type StudentTab = "counter" | "profile" | "recommendations" | "alerts";
-type AdminTab = "books" | "students" | "transactions" | "settings";
+type AdminTab = "issue" | "books" | "students" | "transactions" | "settings";
 
 interface ScanLog {
   id: string;
@@ -200,7 +206,13 @@ export function App() {
   const [scanLogs, setScanLogs] = useState<ScanLog[]>([]);
 
   // Admin Portal state
-  const [adminTab, setAdminTab] = useState<AdminTab>("books");
+  const [adminTab, setAdminTab] = useState<AdminTab>("issue");
+  const [adminStudentQr, setAdminStudentQr] = useState(PROJECT_TEAM[0].qrId);
+  const [adminBookQr, setAdminBookQr] = useState(LIBRARY_BOOKS[0].qrCode);
+  const [adminScanMode, setAdminScanMode] = useState<ScanMode>("issue");
+  const [adminLateDays, setAdminLateDays] = useState(0);
+  const [adminScanning, setAdminScanning] = useState(false);
+  const [inspectedUser, setInspectedUser] = useState<StudentMember | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [newAuthor, setNewAuthor] = useState("");
   const [newCategory, setNewCategory] = useState("Core CS");
@@ -208,7 +220,14 @@ export function App() {
   const [newStuName, setNewStuName] = useState("");
   const [newStuRoll, setNewStuRoll] = useState("");
   const [newStuEnrol, setNewStuEnrol] = useState("");
+  const [newStuDept, setNewStuDept] = useState("Computer Science & Engineering");
+  const [newStuYear, setNewStuYear] = useState("Third Year");
+  const [newStuSem, setNewStuSem] = useState("Semester 6");
+  const [newStuEmail, setNewStuEmail] = useState("");
+  const [newStuPhone, setNewStuPhone] = useState("");
+  const [newStuRole, setNewStuRole] = useState("Registered Student");
   const [adminMsg, setAdminMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [dashboardSearch, setDashboardSearch] = useState("");
 
   // Admin Reminder Settings (Gmail & SMS)
   const [settings, setSettings] = useState<ReminderSettingsState>(DEFAULT_SETTINGS);
@@ -636,20 +655,96 @@ export function App() {
     );
   };
 
+  const handleAdminDeskScan = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!adminStudentQr || !adminBookQr) return;
+    setAdminScanning(true);
+    setAdminMsg(null);
+    const selectedStu = students.find((s) => s.qrId === adminStudentQr);
+    try {
+      const res = await fetch("/api/scan", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          studentQr: adminStudentQr,
+          bookQr: adminBookQr,
+          mode: adminScanMode,
+          lateDays: adminScanMode === "return" ? adminLateDays : 0,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminMsg({ text: data?.error || "Counter transaction failed.", isError: true });
+      } else {
+        if (Array.isArray(data.books)) setBooks(data.books);
+        if (data.entry) setScanLogs((prev) => [data.entry, ...prev]);
+        const targetLabel = selectedStu ? `${selectedStu.name} (${selectedStu.rollNo})` : adminStudentQr;
+        setAdminMsg({
+          text: `${adminScanMode.toUpperCase()} completed for ${targetLabel}: ${data.entry?.detail || adminBookQr}`,
+        });
+      }
+    } catch {
+      const book = books.find((b) => b.qrCode === adminBookQr);
+      const nextStatus = adminScanMode === "issue" ? "Issued" : "Available";
+      const penalty = adminScanMode === "return" ? Math.max(0, adminLateDays) * 10 : 0;
+      const entry: ScanLog = {
+        id: `adm-${Date.now()}`,
+        studentQr: adminStudentQr,
+        mode:
+          adminScanMode === "study"
+            ? "Study Mode"
+            : adminScanMode === "issue"
+              ? "Issued (Admin)"
+              : "Returned (Admin)",
+        detail: `${book?.title || adminBookQr} · ${nextStatus}`,
+        penalty,
+      };
+      setBooks((prev) =>
+        prev.map((b) =>
+          b.qrCode === adminBookQr
+            ? {
+                ...b,
+                status: adminScanMode === "study" ? b.status : nextStatus,
+                subtitle: `${adminScanMode === "study" ? b.status : nextStatus} · ${b.shelf}`,
+              }
+            : b
+        )
+      );
+      setScanLogs((prev) => [entry, ...prev]);
+      setAdminMsg({
+        text: `${adminScanMode.toUpperCase()} recorded locally for ${selectedStu?.name || adminStudentQr}.`,
+      });
+    } finally {
+      setAdminScanning(false);
+    }
+  };
+
   const handleAdminAddStudent = async (e: FormEvent) => {
     e.preventDefault();
     if (!newStuName.trim() || !newStuRoll.trim() || !newStuEnrol.trim()) return;
     setAdminMsg(null);
+    const trimmedName = newStuName.trim();
+    const parts = trimmedName.split(/\s+/);
+    const initials =
+      parts.length >= 2
+        ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+        : trimmedName.slice(0, 2).toUpperCase();
     const newStudent: StudentMember = {
       rollNo: newStuRoll.trim(),
       enrolmentNo: newStuEnrol.trim(),
-      name: newStuName.trim(),
+      name: trimmedName,
       qrId: `STU-QR-${newStuEnrol.trim()}`,
-      department: "CSE (2026–27)",
-      role: "Registered Student",
+      department: newStuDept.trim() || "Computer Science & Engineering",
+      role: newStuRole.trim() || "Registered Student",
       avatarBg: "#192433",
-      initials: "ST",
-      avatarUrl: PROJECT_TEAM[0].avatarUrl,
+      initials,
+      avatarUrl: PROJECT_TEAM[students.length % PROJECT_TEAM.length]?.avatarUrl || PROJECT_TEAM[0].avatarUrl,
+      year: newStuYear,
+      semester: newStuSem,
+      email: newStuEmail.trim() || `${trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@ycp.edu.in`,
+      phone: newStuPhone.trim() || "+91 98230 00000",
+      college: "YCP College of Engineering",
+      status: "Active",
     };
     try {
       const res = await fetch("/api/admin/students", {
@@ -657,17 +752,59 @@ export function App() {
         headers: authHeaders(),
         body: JSON.stringify(newStudent),
       });
-      if (res.ok) {
-        setStudents((prev) => [...prev, newStudent]);
-        setAdminMsg({ text: `Registered ${newStudent.name} (${newStudent.qrId}).` });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminMsg({ text: data?.error || "Failed to create user.", isError: true });
+        return;
       }
+      if (Array.isArray(data.students)) {
+        setStudents(data.students);
+      } else {
+        setStudents((prev) => [...prev, data.student || newStudent]);
+      }
+      setAdminStudentQr((data.student || newStudent).qrId);
+      setAdminMsg({ text: `Created user ${newStudent.name} (${newStudent.qrId}).` });
     } catch {
       setStudents((prev) => [...prev, newStudent]);
-      setAdminMsg({ text: `Registered ${newStudent.name} locally.` });
+      setAdminStudentQr(newStudent.qrId);
+      setAdminMsg({ text: `Created user ${newStudent.name} locally.` });
     }
     setNewStuName("");
     setNewStuRoll("");
     setNewStuEnrol("");
+    setNewStuEmail("");
+    setNewStuPhone("");
+  };
+
+  const handleToggleUserStatus = async (enrolmentNo: string) => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/students/status", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ enrolmentNo }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.students)) {
+        setStudents(data.students);
+        if (inspectedUser?.enrolmentNo === enrolmentNo && data.student) {
+          setInspectedUser(data.student);
+        }
+        setAdminMsg({
+          text: `${data.student?.name || enrolmentNo} is now ${data.student?.status || "updated"}.`,
+        });
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    setStudents((prev) =>
+      prev.map((s) =>
+        s.enrolmentNo === enrolmentNo
+          ? { ...s, status: s.status === "Detained" ? "Active" : "Detained" }
+          : s
+      )
+    );
   };
 
   const handleClearPenalty = async (id: string) => {
@@ -1156,90 +1293,260 @@ export function App() {
                 </div>
               </section>
             ) : (
-              <div className="admin-layout">
-                <aside className="admin-sidebar" aria-label="Student sidebar">
-                  <div className="sidebar-student-card">
-                    <img
-                      src={(profileDraft || loggedStudent).avatarUrl}
-                      alt={loggedStudent.name}
-                      className="sidebar-pfp"
-                    />
-                    <div style={{ minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          fontSize: "0.86rem",
-                          color: "var(--dusk-700)",
-                          whiteSpace: "nowrap",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
+              <div className="kept-dashboard-backdrop">
+                <div className="kept-shell">
+                  <aside className="admin-sidebar" aria-label="Student sidebar">
+                    <div className="kept-brand-row">
+                      <div className="kept-brand-left">
+                        <span className="kept-brand-mark">
+                          <QrCode size={15} />
+                        </span>
+                        <span className="kept-brand-name">AI Library</span>
+                      </div>
+                      <span className="kept-sidebar-badge">Student</span>
+                    </div>
+
+                    <div className="kept-sidebar-search">
+                      <Search size={14} />
+                      <input
+                        type="search"
+                        placeholder="Search catalog..."
+                        value={dashboardSearch}
+                        onChange={(e) => {
+                          setDashboardSearch(e.target.value);
+                          if (e.target.value.trim() && studentTab !== "recommendations") {
+                            setStudentTab("recommendations");
+                          }
                         }}
-                      >
-                        {(profileDraft || loggedStudent).name}
-                      </div>
-                      <div
-                        className="font-mono"
-                        style={{ fontSize: "0.7rem", color: "var(--dusk-300)" }}
-                      >
-                        PRN: {loggedStudent.enrolmentNo}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      className="kept-primary-black-btn"
+                      onClick={() => setStudentTab("counter")}
+                    >
+                      <Plus size={15} />
+                      <span>Scan Book QR</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "counter" ? "active" : ""}`}
+                      onClick={() => setStudentTab("counter")}
+                    >
+                      <span className="kept-nav-left">
+                        <QrCode size={16} />
+                        <span>Overview &amp; QR</span>
+                      </span>
+                      <span className="kept-nav-pill">{scanLogs.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "recommendations" ? "active" : ""}`}
+                      onClick={() => setStudentTab("recommendations")}
+                    >
+                      <span className="kept-nav-left">
+                        <Sparkles size={16} />
+                        <span>AI Book Picks</span>
+                      </span>
+                      <span className="kept-nav-pill blue">AI</span>
+                    </button>
+
+                    <div className="kept-sidebar-divider" />
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "profile" ? "active" : ""}`}
+                      onClick={() => setStudentTab("profile")}
+                    >
+                      <span className="kept-nav-left">
+                        <User size={16} />
+                        <span>My Profile &amp; PFP</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "alerts" ? "active" : ""}`}
+                      onClick={() => setStudentTab("alerts")}
+                    >
+                      <span className="kept-nav-left">
+                        <Bell size={16} />
+                        <span>Due-Date Alerts</span>
+                      </span>
+                      <span className="kept-nav-pill">{settings.leadDays}d</span>
+                    </button>
+
+                    <div style={{ marginTop: "auto", paddingTop: 14 }}>
+                      <div className="sidebar-student-card" style={{ marginBottom: 0, background: "#ffffff", border: "1px solid #eceef2" }}>
+                        <img
+                          src={(profileDraft || loggedStudent).avatarUrl}
+                          alt={loggedStudent.name}
+                          className="sidebar-pfp"
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              fontSize: "0.82rem",
+                              color: "#111315",
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {(profileDraft || loggedStudent).name}
+                          </div>
+                          <div className="font-mono" style={{ fontSize: "0.68rem", color: "#6b7280" }}>
+                            Roll {loggedStudent.rollNo} · {loggedStudent.enrolmentNo}
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  </div>
+                  </aside>
 
-                  <div className="admin-sidebar-label">Student Workspace</div>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${studentTab === "counter" ? "active" : ""}`}
-                    onClick={() => setStudentTab("counter")}
-                  >
-                    <QrCode size={16} />
-                    <span>QR Counter &amp; Logs</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${studentTab === "profile" ? "active" : ""}`}
-                    onClick={() => setStudentTab("profile")}
-                  >
-                    <User size={16} />
-                    <span>My Profile &amp; PFP</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${studentTab === "recommendations" ? "active" : ""}`}
-                    onClick={() => setStudentTab("recommendations")}
-                  >
-                    <Sparkles size={16} />
-                    <span>AI Book Picks</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${studentTab === "alerts" ? "active" : ""}`}
-                    onClick={() => setStudentTab("alerts")}
-                  >
-                    <Bell size={16} />
-                    <span>Due-Date Alerts</span>
-                  </button>
-                </aside>
-
-                <div className="admin-main">
-                  <div className="admin-topbar">
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="live-dot" />
-                      <strong style={{ fontSize: "1rem" }}>
-                        {studentTab === "counter" && "QR Counter & Activity"}
-                        {studentTab === "profile" && "Student Profile, PFP & Academic Records"}
-                        {studentTab === "recommendations" && "AI Personalized Book Recommendations"}
-                        {studentTab === "alerts" && "Gmail & SMS Reminder Preferences"}
-                      </strong>
+                  <div className="kept-main">
+                    <div className="kept-header-bar">
+                      <div className="kept-breadcrumb">
+                        <span>AI Library</span>
+                        <span>&gt;</span>
+                        <strong>
+                          {studentTab === "counter" && "Overview"}
+                          {studentTab === "profile" && "Student Profile & PFP"}
+                          {studentTab === "recommendations" && "AI Book Discovery"}
+                          {studentTab === "alerts" && "Gmail & SMS Alerts"}
+                        </strong>
+                        <span>· Synced live</span>
+                      </div>
+                      <div className="kept-header-right">
+                        <div className="kept-avatar-stack">
+                          {students.slice(0, 3).map((m) => (
+                            <img key={m.enrolmentNo} src={m.avatarUrl} alt={m.name} />
+                          ))}
+                          <span className="kept-avatar-count">+{students.length}</span>
+                        </div>
+                        <span className="kept-date-pill">
+                          <QrCode size={13} />
+                          {loggedStudent.qrId}
+                        </span>
+                      </div>
                     </div>
-                    <span className="student-id-chip">
-                      <QrCode size={14} />
-                      {loggedStudent.qrId}
-                    </span>
-                  </div>
 
-                  {studentTab === "counter" && (
-                    <div className="scanner-grid">
+                    <div className="kept-content">
+                      <div className="kept-welcome-row">
+                        <div>
+                          <h1 className="kept-welcome-title">
+                            Welcome back, {(profileDraft || loggedStudent).name.split(" ")[0]}
+                          </h1>
+                          <p className="kept-welcome-sub">
+                            {(profileDraft || loggedStudent).semester || "Semester 6"} · Due alerts dispatched{" "}
+                            {settings.leadDays} days before deadline via Gmail &amp; SMS.
+                          </p>
+                        </div>
+                        <div className="kept-welcome-actions">
+                          <span className="kept-date-pill">
+                            <Calendar size={14} />
+                            Academic 2026–27
+                          </span>
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            onClick={() => setStudentTab("recommendations")}
+                          >
+                            <Sparkles size={14} />
+                            <span>Browse {availableCount} Available</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="kept-kpi-grid-3 tabular-nums">
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Books Available</span>
+                            <span className="kept-icon-badge blue">
+                              <BookOpen size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            {availableCount}
+                            <span className="kept-num-muted">/{books.length}</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill green">
+                              +{Math.round((availableCount / Math.max(1, books.length)) * 100)}%
+                            </span>
+                            <span>ready for QR issue</span>
+                          </div>
+                        </div>
+
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Reading Streak</span>
+                            <span className="kept-icon-badge green">
+                              <Sparkles size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            {profileDraft?.streakDays ?? 14}
+                            <span className="kept-num-muted"> days</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill green">
+                              +{profileDraft?.points ?? 420} pts
+                            </span>
+                            <span>Study Mode verified</span>
+                          </div>
+                        </div>
+
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Library Score &amp; Fines</span>
+                            <span className="kept-icon-badge amber">
+                              <Bell size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            ₹{scanLogs.reduce((s, l) => s + l.penalty, 0)}
+                            <span className="kept-num-muted">.00</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill blue">
+                              {profileDraft?.readinessScore ?? 88}% ready
+                            </span>
+                            <span>₹10/day late fee rule</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {studentTab === "counter" && (
+                        <>
+                          <div className="kept-bento-row">
+                            <KeptActivityChart
+                              title="Reading & Issue Activity"
+                              subtitle="Books issued vs Study Mode check-ins"
+                              headlineValue={`${books.length - availableCount + scanLogs.length}`}
+                              headlineSuffix=" sessions"
+                              primaryLegend="Study Mode"
+                              secondaryLegend="Book Issues"
+                              activeCountPrimary={18 + scanLogs.length}
+                              activeCountSecondary={books.length - availableCount + 4}
+                            />
+                            <KeptTickMeter
+                              title="Academic Term Goal"
+                              subtitle={`Sem 6 · Alerts ${settings.leadDays}d prior`}
+                              percentLabel={`${profileDraft?.readinessScore ?? 88}%`}
+                              percentValue={profileDraft?.readinessScore ?? 88}
+                              leftNote={`${scanLogs.length} scans this session`}
+                              rightNote="0 overdue blocks"
+                              calloutAvatar={(profileDraft || loggedStudent).avatarUrl}
+                              calloutTitle="2-Day Auto Reminder Active"
+                              calloutBody={`Notifications go to ${loggedStudent.email} & ${loggedStudent.phone} automatically.`}
+                            />
+                          </div>
+
+                          <div className="scanner-grid">
                       <MagicCard className="scanner-panel">
                         <BorderBeam />
                         <form onSubmit={handleQrScan}>
@@ -1344,6 +1651,7 @@ export function App() {
                         </div>
                       </MagicCard>
                     </div>
+                        </>
                   )}
 
                   {studentTab === "profile" && profileDraft && (
@@ -1779,6 +2087,15 @@ export function App() {
                   {studentTab === "recommendations" && (
                     <div className="editions-grid">
                       {books
+                        .filter((b) => {
+                          const q = dashboardSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            b.title.toLowerCase().includes(q) ||
+                            b.qrCode.toLowerCase().includes(q) ||
+                            b.category.toLowerCase().includes(q)
+                          );
+                        })
                         .slice()
                         .sort((a, b) => b.demandScore - a.demandScore)
                         .slice(0, 8)
@@ -1859,6 +2176,8 @@ export function App() {
                       </div>
                     </div>
                   )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -1945,77 +2264,237 @@ export function App() {
                 </div>
               </section>
             ) : (
-              <div className="admin-layout">
-                <aside className="admin-sidebar" aria-label="Admin sidebar">
-                  <div className="admin-sidebar-label">Librarian Console</div>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${adminTab === "books" ? "active" : ""}`}
-                    onClick={() => setAdminTab("books")}
-                  >
-                    <BookOpen size={16} />
-                    <span>Book Records</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${adminTab === "students" ? "active" : ""}`}
-                    onClick={() => setAdminTab("students")}
-                  >
-                    <Users size={16} />
-                    <span>Student Directory</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${adminTab === "transactions" ? "active" : ""}`}
-                    onClick={() => setAdminTab("transactions")}
-                  >
-                    <Activity size={16} />
-                    <span>Transactions</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-nav-btn ${adminTab === "settings" ? "active" : ""}`}
-                    onClick={() => setAdminTab("settings")}
-                  >
-                    <Settings size={16} />
-                    <span>Reminder Settings</span>
-                  </button>
-                </aside>
+              <div className="kept-dashboard-backdrop">
+                <div className="kept-shell">
+                  <aside className="admin-sidebar" aria-label="Admin sidebar">
+                    <div className="kept-brand-row">
+                      <div className="kept-brand-left">
+                        <span className="kept-brand-mark">
+                          <ShieldCheck size={15} />
+                        </span>
+                        <span className="kept-brand-name">AI Library</span>
+                      </div>
+                      <span className="kept-sidebar-badge">Admin</span>
+                    </div>
 
-                <div className="admin-main">
-                  <div className="admin-topbar">
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="live-dot" />
-                      <strong style={{ fontSize: "1rem" }}>
-                        {adminTab === "books" && "Book QR Inventory"}
-                        {adminTab === "students" && "Registered Student IDs"}
-                        {adminTab === "transactions" && "Transactions & ₹10/Day Fines"}
-                        {adminTab === "settings" && "Gmail & SMS Reminder Credentials"}
-                      </strong>
+                    <div className="kept-sidebar-search">
+                      <Search size={14} />
+                      <input
+                        type="search"
+                        placeholder="Search books or users..."
+                        value={dashboardSearch}
+                        onChange={(e) => setDashboardSearch(e.target.value)}
+                      />
                     </div>
-                    <span className="student-id-chip">
-                      <ShieldCheck size={14} /> Head Librarian
-                    </span>
-                  </div>
 
-                  <div className="admin-kpi-grid tabular-nums">
-                    <div className="admin-kpi-card">
-                      <div className="field-label">Total Books</div>
-                      <div className="metric-value">{books.length}</div>
+                    <button
+                      type="button"
+                      className="kept-primary-black-btn"
+                      onClick={() => setAdminTab("issue")}
+                    >
+                      <Plus size={15} />
+                      <span>New Book Issue</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "issue" ? "active" : ""}`}
+                      onClick={() => setAdminTab("issue")}
+                    >
+                      <span className="kept-nav-left">
+                        <ArrowLeftRight size={16} />
+                        <span>Overview &amp; Issue Desk</span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "students" ? "active" : ""}`}
+                      onClick={() => setAdminTab("students")}
+                    >
+                      <span className="kept-nav-left">
+                        <Users size={16} />
+                        <span>Users &amp; Students</span>
+                      </span>
+                      <span className="kept-nav-pill">{students.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "books" ? "active" : ""}`}
+                      onClick={() => setAdminTab("books")}
+                    >
+                      <span className="kept-nav-left">
+                        <BookOpen size={16} />
+                        <span>Book Records</span>
+                      </span>
+                      <span className="kept-nav-pill">{books.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "transactions" ? "active" : ""}`}
+                      onClick={() => setAdminTab("transactions")}
+                    >
+                      <span className="kept-nav-left">
+                        <Activity size={16} />
+                        <span>Transactions &amp; Fines</span>
+                      </span>
+                      <span className="kept-nav-pill blue">
+                        {scanLogs.filter((l) => l.penalty > 0).length || "Live"}
+                      </span>
+                    </button>
+
+                    <div className="kept-sidebar-divider" />
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "settings" ? "active" : ""}`}
+                      onClick={() => setAdminTab("settings")}
+                    >
+                      <span className="kept-nav-left">
+                        <Settings size={16} />
+                        <span>Reminder Settings</span>
+                      </span>
+                      <span className="kept-nav-pill">{settings.leadDays}d</span>
+                    </button>
+                  </aside>
+
+                  <div className="kept-main">
+                    <div className="kept-header-bar">
+                      <div className="kept-breadcrumb">
+                        <span>YCP Library</span>
+                        <span>&gt;</span>
+                        <strong>
+                          {adminTab === "issue" && "Overview & Issue Desk"}
+                          {adminTab === "students" && "Users & Students"}
+                          {adminTab === "books" && "Book QR Inventory"}
+                          {adminTab === "transactions" && "Transactions & Fines"}
+                          {adminTab === "settings" && "Gmail & SMS Settings"}
+                        </strong>
+                        <span>· Synced live</span>
+                      </div>
+                      <div className="kept-header-right">
+                        <div className="kept-avatar-stack">
+                          {students.slice(0, 3).map((s) => (
+                            <img key={s.enrolmentNo} src={s.avatarUrl} alt={s.name} />
+                          ))}
+                          <span className="kept-avatar-count">+{students.length}</span>
+                        </div>
+                        <span className="kept-date-pill">
+                          <ShieldCheck size={13} />
+                          Head Librarian
+                        </span>
+                      </div>
                     </div>
-                    <div className="admin-kpi-card">
-                      <div className="field-label">Available</div>
-                      <div className="metric-value">{availableCount}</div>
-                    </div>
-                    <div className="admin-kpi-card">
-                      <div className="field-label">Students</div>
-                      <div className="metric-value">{students.length}</div>
-                    </div>
-                    <div className="admin-kpi-card">
-                      <div className="field-label">Pending Fines</div>
-                      <div className="metric-value">₹{totalPendingPenalty}</div>
-                    </div>
-                  </div>
+
+                    <div className="kept-content">
+                      <div className="kept-welcome-row">
+                        <div>
+                          <h1 className="kept-welcome-title">Welcome back, Head Librarian</h1>
+                          <p className="kept-welcome-sub">
+                            {books.length - availableCount} books currently issued ·{" "}
+                            {settings.leadDays}-day automated Gmail &amp; SMS alerts active.
+                          </p>
+                        </div>
+                        <div className="kept-welcome-actions">
+                          <span className="kept-date-pill">
+                            <Calendar size={14} />
+                            Academic 2026–27
+                          </span>
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            onClick={() => setAdminTab("students")}
+                          >
+                            <UserPlus size={14} />
+                            <span>Create User</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="kept-kpi-grid-3 tabular-nums">
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Catalog Available</span>
+                            <span className="kept-icon-badge blue">
+                              <BookOpen size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            {availableCount}
+                            <span className="kept-num-muted">/{books.length} vols</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill green">
+                              {Math.round((availableCount / Math.max(1, books.length)) * 100)}% in racks
+                            </span>
+                            <span>{books.length - availableCount} issued out</span>
+                          </div>
+                        </div>
+
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Registered Users</span>
+                            <span className="kept-icon-badge green">
+                              <Users size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            {students.filter((s) => s.status !== "Detained").length}
+                            <span className="kept-num-muted"> active</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill green">
+                              {students.length} total QR IDs
+                            </span>
+                            <span>instant portal access</span>
+                          </div>
+                        </div>
+
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Pending Late Fines</span>
+                            <span className="kept-icon-badge amber">
+                              <Activity size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            ₹{totalPendingPenalty}
+                            <span className="kept-num-muted">.00</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill amber">₹10/day rate</span>
+                            <span>{scanLogs.length} counter logs</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {adminTab === "issue" && (
+                        <div className="kept-bento-row">
+                          <KeptActivityChart
+                            title="Circulation Flow"
+                            subtitle="QR book issues vs in-library Study Mode"
+                            headlineValue={`${scanLogs.length + books.length - availableCount}`}
+                            headlineSuffix=" events"
+                            primaryLegend="Book Issues"
+                            secondaryLegend="Study Mode"
+                            activeCountPrimary={books.length - availableCount + 12}
+                            activeCountSecondary={scanLogs.length + 19}
+                          />
+                          <KeptTickMeter
+                            title="Catalog Shelf Health"
+                            subtitle={`${availableCount} of ${books.length} volumes ready on shelf`}
+                            percentLabel={`${Math.round((availableCount / Math.max(1, books.length)) * 100)}%`}
+                            percentValue={Math.round((availableCount / Math.max(1, books.length)) * 100)}
+                            leftNote={`${students.length} active QR members`}
+                            rightNote={`₹${totalPendingPenalty} fines due`}
+                            calloutAvatar={PROJECT_TEAM[0]?.avatarUrl}
+                            calloutTitle={`${settings.leadDays}-Day Alert Queue Active`}
+                            calloutBody={`Gmail (${settings.gmail.enabled ? "On" : "Off"}) & SMS (${settings.sms.enabled ? "On" : "Off"}) dispatch automatic return reminders.`}
+                          />
+                        </div>
+                      )}
 
                   {adminMsg && (
                     <div
@@ -2023,6 +2502,189 @@ export function App() {
                       style={{ marginBottom: 16, marginTop: 0 }}
                     >
                       {adminMsg.text}
+                    </div>
+                  )}
+
+                  {adminTab === "issue" && (
+                    <div className="admin-desk-grid">
+                      <div className="admin-create-user-card" style={{ marginBottom: 0 }}>
+                        <div className="field-label" style={{ marginBottom: 6 }}>
+                          Librarian Desk · Execute Counter Action
+                        </div>
+                        <p className="feature-desc" style={{ marginBottom: 16 }}>
+                          Select any registered user and book QR to record an instant Study Mode
+                          session, Issue a copy, or Return a copy with automatic overdue penalty
+                          calculation (₹10/day).
+                        </p>
+
+                        <form onSubmit={handleAdminDeskScan}>
+                          <div className="auth-field">
+                            <label className="field-label" htmlFor="admin-desk-user">
+                              Select Student / User
+                            </label>
+                            <select
+                              id="admin-desk-user"
+                              className="text-box"
+                              value={adminStudentQr}
+                              onChange={(e) => setAdminStudentQr(e.target.value)}
+                            >
+                              {students.map((s) => (
+                                <option key={s.enrolmentNo} value={s.qrId}>
+                                  {s.name} ({s.rollNo}) · {s.qrId} [{s.status || "Active"}]
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="auth-field">
+                            <span className="field-label" style={{ display: "block", marginBottom: 6 }}>
+                              Transaction Action
+                            </span>
+                            <div className="mode-pills">
+                              <button
+                                type="button"
+                                className={`mode-pill ${adminScanMode === "issue" ? "active" : ""}`}
+                                onClick={() => setAdminScanMode("issue")}
+                              >
+                                <QrCode size={14} />
+                                <span>Issue Book</span>
+                              </button>
+                              <button
+                                type="button"
+                                className={`mode-pill ${adminScanMode === "study" ? "active" : ""}`}
+                                onClick={() => setAdminScanMode("study")}
+                              >
+                                <BookOpen size={14} />
+                                <span>Study Mode</span>
+                              </button>
+                              <button
+                                type="button"
+                                className={`mode-pill ${adminScanMode === "return" ? "active" : ""}`}
+                                onClick={() => setAdminScanMode("return")}
+                              >
+                                <ArrowLeftRight size={14} />
+                                <span>Return Book</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="auth-field">
+                            <label className="field-label" htmlFor="admin-desk-book">
+                              Select Book QR
+                            </label>
+                            <select
+                              id="admin-desk-book"
+                              className="text-box"
+                              value={adminBookQr}
+                              onChange={(e) => setAdminBookQr(e.target.value)}
+                            >
+                              {books.map((b) => (
+                                <option key={b.qrCode} value={b.qrCode}>
+                                  {b.qrCode} — {b.title} ({b.status})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          {adminScanMode === "return" && (
+                            <div className="auth-field">
+                              <label className="field-label" htmlFor="admin-late-days">
+                                Overdue Days (₹10/Day Penalty)
+                              </label>
+                              <input
+                                id="admin-late-days"
+                                type="number"
+                                min={0}
+                                max={90}
+                                className="text-box"
+                                value={adminLateDays}
+                                onChange={(e) =>
+                                  setAdminLateDays(Math.max(0, Number(e.target.value) || 0))
+                                }
+                              />
+                            </div>
+                          )}
+
+                          <ShimmerButton type="submit" disabled={adminScanning}>
+                            <QrCode size={15} />
+                            <span>
+                              {adminScanning
+                                ? "Processing..."
+                                : adminScanMode === "issue"
+                                  ? "Issue Book to User"
+                                  : adminScanMode === "study"
+                                    ? "Log Study Mode"
+                                    : "Process Book Return"}
+                            </span>
+                          </ShimmerButton>
+                        </form>
+                      </div>
+
+                      <div className="admin-create-user-card" style={{ marginBottom: 0 }}>
+                        <div className="field-label" style={{ marginBottom: 10 }}>
+                          Recent Desk Activity &amp; Issued Inventory
+                        </div>
+                        <div className="log-list" style={{ marginBottom: 18 }}>
+                          {scanLogs.slice(0, 4).map((l) => (
+                            <div key={l.id} className="log-item">
+                              <div className="log-item-head">
+                                <span className="log-mode">
+                                  {l.mode} · {l.studentQr}
+                                </span>
+                                {l.penalty > 0 ? (
+                                  <span className="log-penalty">₹{l.penalty} Penalty</span>
+                                ) : (
+                                  <span style={{ fontSize: "0.75rem", color: "#065f46" }}>Clear</span>
+                                )}
+                              </div>
+                              <div className="log-detail">{l.detail}</div>
+                            </div>
+                          ))}
+                          {scanLogs.length === 0 && (
+                            <div className="log-item" style={{ color: "var(--dusk-500)" }}>
+                              No counter scans logged in this session yet.
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="field-label" style={{ marginBottom: 8 }}>
+                          Currently Issued Books ({books.filter((b) => b.status === "Issued").length})
+                        </div>
+                        <div className="log-list">
+                          {books
+                            .filter((b) => b.status === "Issued")
+                            .slice(0, 4)
+                            .map((b) => (
+                              <div
+                                key={b.qrCode}
+                                className="log-item"
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: 8,
+                                }}
+                              >
+                                <div>
+                                  <strong style={{ fontSize: "0.84rem" }}>{b.title}</strong>
+                                  <div style={{ fontSize: "0.74rem", color: "var(--dusk-400)" }}>
+                                    <code className="font-mono">{b.qrCode}</code> · {b.shelf}
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="admin-mini-btn tap-feedback"
+                                  onClick={() => {
+                                    setAdminBookQr(b.qrCode);
+                                    setAdminScanMode("return");
+                                  }}
+                                >
+                                  Prepare Return
+                                </button>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -2072,7 +2734,17 @@ export function App() {
                             </tr>
                           </thead>
                           <tbody>
-                            {books.map((b) => (
+                            {books
+                              .filter((b) => {
+                                const q = dashboardSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  b.title.toLowerCase().includes(q) ||
+                                  b.qrCode.toLowerCase().includes(q) ||
+                                  b.author.toLowerCase().includes(q)
+                                );
+                              })
+                              .map((b) => (
                               <tr key={b.qrCode}>
                                 <td>
                                   <code className="font-mono">{b.qrCode}</code>
@@ -2112,73 +2784,335 @@ export function App() {
 
                   {adminTab === "students" && (
                     <div>
-                      <form className="admin-add-form" onSubmit={handleAdminAddStudent}>
-                        <input
-                          className="text-box"
-                          placeholder="Student Full Name"
-                          value={newStuName}
-                          onChange={(e) => setNewStuName(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="text-box"
-                          placeholder="Roll No"
-                          value={newStuRoll}
-                          onChange={(e) => setNewStuRoll(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="text-box"
-                          placeholder="Enrolment No"
-                          value={newStuEnrol}
-                          onChange={(e) => setNewStuEnrol(e.target.value)}
-                          required
-                        />
-                        <input className="text-box" value="CSE (2026–27)" readOnly />
-                        <ShimmerButton type="submit">
-                          <UserPlus size={15} />
-                          <span>Register ID</span>
-                        </ShimmerButton>
+                      <form className="admin-create-user-card" onSubmit={handleAdminAddStudent}>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 10,
+                          }}
+                        >
+                          <div>
+                            <div className="field-label">Create New Student / User Account</div>
+                            <div style={{ fontSize: "0.82rem", color: "var(--dusk-400)" }}>
+                              Generates a unique QR Library Card ID (`STU-QR-...`) for instant login &amp; issue desk access.
+                            </div>
+                          </div>
+                          <ShimmerButton type="submit">
+                            <UserPlus size={15} />
+                            <span>Create User</span>
+                          </ShimmerButton>
+                        </div>
+
+                        <div className="admin-create-user-grid">
+                          <input
+                            className="text-box"
+                            placeholder="Full Name *"
+                            value={newStuName}
+                            onChange={(e) => setNewStuName(e.target.value)}
+                            required
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="Roll No (e.g. 25) *"
+                            value={newStuRoll}
+                            onChange={(e) => setNewStuRoll(e.target.value)}
+                            required
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="Enrolment / PRN *"
+                            value={newStuEnrol}
+                            onChange={(e) => setNewStuEnrol(e.target.value)}
+                            required
+                          />
+                          <select
+                            className="text-box"
+                            value={newStuDept}
+                            onChange={(e) => setNewStuDept(e.target.value)}
+                          >
+                            <option value="Computer Science & Engineering">Computer Science &amp; Engineering</option>
+                            <option value="Information Technology">Information Technology</option>
+                            <option value="Artificial Intelligence & Data Science">Artificial Intelligence &amp; Data Science</option>
+                            <option value="Electronics & Telecommunication">Electronics &amp; Telecommunication</option>
+                          </select>
+                          <select
+                            className="text-box"
+                            value={newStuYear}
+                            onChange={(e) => setNewStuYear(e.target.value)}
+                          >
+                            <option value="First Year">First Year</option>
+                            <option value="Second Year">Second Year</option>
+                            <option value="Third Year">Third Year</option>
+                            <option value="Final Year">Final Year</option>
+                          </select>
+                          <select
+                            className="text-box"
+                            value={newStuSem}
+                            onChange={(e) => setNewStuSem(e.target.value)}
+                          >
+                            <option value="Semester 2">Semester 2</option>
+                            <option value="Semester 4">Semester 4</option>
+                            <option value="Semester 6">Semester 6</option>
+                            <option value="Semester 8">Semester 8</option>
+                          </select>
+                          <input
+                            className="text-box"
+                            type="email"
+                            placeholder="Email (optional)"
+                            value={newStuEmail}
+                            onChange={(e) => setNewStuEmail(e.target.value)}
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="Phone (+91 ...)"
+                            value={newStuPhone}
+                            onChange={(e) => setNewStuPhone(e.target.value)}
+                          />
+                          <select
+                            className="text-box"
+                            value={newStuRole}
+                            onChange={(e) => setNewStuRole(e.target.value)}
+                          >
+                            <option value="Registered Student">Registered Student</option>
+                            <option value="Library Scholar">Library Scholar</option>
+                            <option value="Teaching Assistant">Teaching Assistant</option>
+                          </select>
+                        </div>
                       </form>
 
                       <div className="admin-table-wrap">
                         <table className="admin-table">
                           <thead>
                             <tr>
-                              <th>Student</th>
-                              <th>Roll No</th>
-                              <th>Enrolment No</th>
+                              <th>User / PFP</th>
+                              <th>Roll &amp; PRN</th>
+                              <th>Contact &amp; Dept</th>
                               <th>QR ID</th>
+                              <th>Status</th>
+                              <th>Actions</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {students.map((s) => (
+                            {students
+                              .filter((s) => {
+                                const q = dashboardSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  s.name.toLowerCase().includes(q) ||
+                                  s.enrolmentNo.toLowerCase().includes(q) ||
+                                  s.rollNo.toLowerCase().includes(q)
+                                );
+                              })
+                              .map((s) => (
                               <tr key={s.enrolmentNo}>
                                 <td>
                                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                                     <img
                                       src={s.avatarUrl}
                                       alt={s.name}
-                                      style={{ width: 32, height: 32, borderRadius: "50%" }}
+                                      style={{
+                                        width: 36,
+                                        height: 36,
+                                        borderRadius: "50%",
+                                        objectFit: "cover",
+                                        border: "2px solid rgba(55, 114, 255, 0.25)",
+                                      }}
                                     />
                                     <div>
                                       <strong>{s.name}</strong>
-                                      <div style={{ fontSize: "0.76rem", color: "var(--dusk-300)" }}>
-                                        {s.department}
+                                      <div style={{ fontSize: "0.75rem", color: "var(--dusk-400)" }}>
+                                        {s.role}
                                       </div>
                                     </div>
                                   </div>
                                 </td>
-                                <td>{s.rollNo}</td>
-                                <td>{s.enrolmentNo}</td>
+                                <td>
+                                  <div>Roll {s.rollNo}</div>
+                                  <div style={{ fontSize: "0.75rem", color: "var(--dusk-400)" }}>
+                                    {s.enrolmentNo}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div style={{ fontSize: "0.8rem" }}>{s.department}</div>
+                                  <div style={{ fontSize: "0.74rem", color: "var(--dusk-400)" }}>
+                                    {s.email || "—"} {s.phone ? `· ${s.phone}` : ""}
+                                  </div>
+                                </td>
                                 <td>
                                   <code className="font-mono">{s.qrId}</code>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`status-pill ${
+                                      s.status === "Detained" ? "issued" : "available"
+                                    }`}
+                                  >
+                                    {s.status || "Active"}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => setInspectedUser(s)}
+                                    >
+                                      <Eye size={13} /> View
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => {
+                                        setAdminStudentQr(s.qrId);
+                                        setAdminScanMode("issue");
+                                        setAdminTab("issue");
+                                      }}
+                                    >
+                                      <ArrowLeftRight size={13} /> Issue
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => handleToggleUserStatus(s.enrolmentNo)}
+                                    >
+                                      {s.status === "Detained" ? (
+                                        <>
+                                          <UserCheck size={13} /> Activate
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Ban size={13} /> Detain
+                                        </>
+                                      )}
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       </div>
+
+                      {inspectedUser && (
+                        <div
+                          className="admin-modal-backdrop"
+                          onClick={() => setInspectedUser(null)}
+                          role="dialog"
+                          aria-modal="true"
+                        >
+                          <div
+                            className="admin-modal-card"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "flex-start",
+                                gap: 12,
+                                marginBottom: 16,
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                                <img
+                                  src={inspectedUser.avatarUrl}
+                                  alt={inspectedUser.name}
+                                  style={{
+                                    width: 64,
+                                    height: 64,
+                                    borderRadius: "50%",
+                                    objectFit: "cover",
+                                    border: "3px solid var(--brand-blue)",
+                                  }}
+                                />
+                                <div>
+                                  <h3 style={{ margin: 0, fontSize: "1.25rem", color: "var(--dusk-900)" }}>
+                                    {inspectedUser.name}
+                                  </h3>
+                                  <div style={{ fontSize: "0.84rem", color: "var(--dusk-500)" }}>
+                                    {inspectedUser.role} · Roll {inspectedUser.rollNo} ·{" "}
+                                    <code className="font-mono">{inspectedUser.qrId}</code>
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="admin-mini-btn"
+                                onClick={() => setInspectedUser(null)}
+                                aria-label="Close user details"
+                              >
+                                <X size={15} /> Close
+                              </button>
+                            </div>
+
+                            <div className="admin-create-user-grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">Enrolment / PRN</div>
+                                <strong>{inspectedUser.enrolmentNo}</strong>
+                              </div>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">Department</div>
+                                <strong>{inspectedUser.department}</strong>
+                              </div>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">Academic Year &amp; Sem</div>
+                                <strong>
+                                  {inspectedUser.year || "Third Year"} · {inspectedUser.semester || "Semester 6"}
+                                </strong>
+                              </div>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">Email &amp; Phone</div>
+                                <strong>{inspectedUser.email || "Not set"}</strong>
+                                <div style={{ fontSize: "0.78rem", color: "var(--dusk-400)" }}>
+                                  {inspectedUser.phone || "No phone"}
+                                </div>
+                              </div>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">CGPA &amp; Readiness</div>
+                                <strong>
+                                  CGPA {inspectedUser.cgpa || "8.5"} · {inspectedUser.readinessScore || 78}% Ready
+                                </strong>
+                              </div>
+                              <div className="admin-kpi-card" style={{ padding: 12 }}>
+                                <div className="field-label">Account Standing</div>
+                                <strong>{inspectedUser.status || "Active"}</strong>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "flex-end",
+                                gap: 10,
+                                marginTop: 18,
+                              }}
+                            >
+                              <button
+                                type="button"
+                                className="admin-mini-btn tap-feedback"
+                                onClick={() => handleToggleUserStatus(inspectedUser.enrolmentNo)}
+                              >
+                                {inspectedUser.status === "Detained" ? "Activate User" : "Detain User"}
+                              </button>
+                              <ShimmerButton
+                                type="button"
+                                onClick={() => {
+                                  setAdminStudentQr(inspectedUser.qrId);
+                                  setAdminScanMode("issue");
+                                  setInspectedUser(null);
+                                  setAdminTab("issue");
+                                }}
+                              >
+                                <ArrowLeftRight size={14} />
+                                <span>Issue / Manage Books for User</span>
+                              </ShimmerButton>
+                            </div>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2501,6 +3435,8 @@ export function App() {
                       </ShimmerButton>
                     </form>
                   )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
