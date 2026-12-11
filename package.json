@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "server": "node server/index.js",
-    "start": "npm run build && node server/index.js",
+    "server": "python server/app.py",
+    "start": "npm run build && python server/app.py",
     "lint": "oxlint",
     "preview": "vite preview"
   },

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Activity,
+  AlertTriangle,
   ArrowLeftRight,
   ArrowRight,
   Award,
@@ -12,6 +13,8 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Clock,
+  Cpu,
   Download,
   Eye,
   EyeOff,
@@ -21,7 +24,8 @@ import {
   Mail,
   MessageSquare,
   Plus,
-  QrCode,
+  Radio,
+  RefreshCw,
   Rocket,
   Save,
   Search,
@@ -39,6 +43,14 @@ import caveat from "tegaki/fonts/caveat";
 import BookshelfCoverFlip from "./components/BookshelfCoverFlip";
 import { ShelfPlanter } from "./components/ShelfPlanter";
 import { KeptActivityChart, KeptTickMeter } from "./components/KeptDashboardWidgets";
+import {
+  AdminIntakePopupModal,
+  AvatarPickerModal,
+  CourseIconPickerModal,
+  StudentAllotmentConsentModal,
+} from "./components/RfidModals";
+import liquidGL from "./lib/liquidGL";
+import type { LiquidGLLens } from "./lib/liquidGL";
 import logoSvg from "./assets/logo.svg";
 import {
   ArchitectureFlow,
@@ -52,24 +64,49 @@ import {
 } from "./components/MagicUI";
 import type { ArchitectureLayer } from "./components/MagicUI";
 import { FACULTY_MENTORS, LIBRARY_BOOKS, PROJECT_TEAM } from "./data/books";
-import type { BookEdition, StudentMember } from "./data/books";
+import type {
+  AdminAlertRecord,
+  AllotmentRecord,
+  BookEdition,
+  DeviceLogRecord,
+  PenaltyRecord,
+  StudentMember,
+  TransactionRecord,
+} from "./data/books";
+import {
+  AVATAR_PRESETS,
+  BOOK_COVER_PICTURE_PRESETS,
+  BOOK_LOGO_CATALOG,
+} from "./data/assetCatalog";
 import "./App.css";
 
 type PortalView = "overview" | "student" | "admin";
-type ScanMode = "study" | "issue" | "return";
-type StudentTab = "counter" | "profile" | "recommendations" | "alerts";
-type AdminTab = "issue" | "students" | "create-user" | "books" | "transactions" | "settings";
-
-interface ScanLog {
-  id: string;
-  studentQr: string;
-  mode: string;
-  detail: string;
-  penalty: number;
-}
+type StudentTab =
+  | "allotments"
+  | "issued"
+  | "penalties"
+  | "history"
+  | "recommendations"
+  | "profile"
+  | "alerts";
+type AdminTab =
+  | "dashboard"
+  | "allotments"
+  | "books"
+  | "students"
+  | "create-user"
+  | "transactions"
+  | "penalties"
+  | "settings"
+  | "device-log";
 
 interface ReminderSettingsState {
+  loanDays: number;
+  penaltyRate: number;
+  issueLimit: number;
+  consentTimeoutHours: number;
   leadDays: number;
+  deviceApiKey: string;
   gmail: {
     enabled: boolean;
     senderEmail: string;
@@ -88,52 +125,57 @@ interface ReminderSettingsState {
 }
 
 const DEFAULT_SETTINGS: ReminderSettingsState = {
+  loanDays: 7,
+  penaltyRate: 10,
+  issueLimit: 3,
+  consentTimeoutHours: 24,
   leadDays: 2,
+  deviceApiKey: "ESP32-LIB-2026",
   gmail: {
     enabled: true,
-    senderEmail: "library.alerts@ycp.edu.in",
+    senderEmail: "ycp.library.alerts@gmail.com",
     appPassword: "",
     smtpHost: "smtp.gmail.com",
     smtpPort: 587,
   },
   sms: {
-    enabled: true,
-    provider: "Fast2SMS",
+    enabled: false,
+    provider: "DLT Hook Ready (SMS / WhatsApp Out of Scope)",
     apiKey: "",
-    senderId: "YCPLIB",
+    senderId: "YCP-DLT-HOOK",
     countryCode: "+91",
-    template: "Reminder: Your library book {BOOK_QR} is due in 2 days. Late fee ₹10/day.",
+    template: "SMS out of scope (DLT registration required) — WhatsApp/SMS hook stub preserved.",
   },
 };
 
 const ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
   {
     num: "01",
-    title: "UI & QR Scanner",
-    tech: "Portals + USB QR",
-    desc: "Student and librarian portals paired with a single dedicated USB QR/barcode scanner for IDs and books.",
-    signal: "SCAN → STU-QR-24213200137 + LIB-QR-101",
+    title: "ESP32 + RFID Reader",
+    tech: "MFRC522 + OLED",
+    desc: "Hardware ESP32 node scans book & student RFID tags and dispatches POST /api/rfid/scan with device_key.",
+    signal: "ESP32 → POST /api/rfid/scan {mode: intake|handover|return}",
   },
   {
     num: "02",
-    title: "Application Logic",
-    tech: "Node.js / Flask API",
-    desc: "Verifies student identity, logs entry/exit timestamps, manages issue/return, and computes ₹10/day penalties.",
-    signal: "LOGIC → status=Issued | due=+14d | fine=₹10/day",
+    title: "Admin Allotment & Checks",
+    tech: "Python Flask API",
+    desc: "Triggers live Admin popup to filter dept/class/div, check penalties & issue limit (3), and allot books.",
+    signal: "STATE → Available -> Allotted (24h consent window)",
   },
   {
     num: "03",
-    title: "AI & Scheduler",
-    tech: "scikit-learn + Cron",
-    desc: "Generates personalized recommendations from borrowing history, smart search, and 2-day due-date triggers.",
-    signal: "AI → demand=98% | reminder_trigger=-48h",
+    title: "Student Consent & Scheduler",
+    tech: "Consent + SMTP Cron",
+    desc: "Student selects pickup slot & accepts ₹10/day terms; expires unconfirmed allotments after 24h & sends 2d reminders.",
+    signal: "CONSENT → Consented -> Counter RFID Handover -> Issued",
   },
   {
     num: "04",
-    title: "Database Layer",
-    tech: "MySQL / SQLite",
-    desc: "Stores student records, book QR inventories, issue/return transactions, penalties, and visit durations.",
-    signal: "DB → COMMIT tx_log & availability_index",
+    title: "SQLite Relational DB",
+    tech: "SQLite / MySQL Ready",
+    desc: "Persists students, books (rfid_uid), allotments, transactions, penalties, settings, and ESP32 device_log.",
+    signal: "DB → COMMIT allotments, penalties & device_log",
   },
   {
     num: "05",
@@ -168,6 +210,21 @@ function getViewFromUrl(): PortalView {
   return "overview";
 }
 
+function withBookDefaults(list: BookEdition[]): BookEdition[] {
+  return list.map((b) => {
+    const preset = LIBRARY_BOOKS.find((p) => p.qrCode === b.qrCode || p.id === b.id);
+    const total = b.totalCopies ?? preset?.totalCopies ?? 6;
+    const avail = b.availableCopies ?? preset?.availableCopies ?? (b.status === "Available" ? total : Math.max(0, total - 1));
+    return {
+      ...b,
+      totalCopies: total,
+      availableCopies: avail,
+      iconUrl: b.iconUrl || preset?.iconUrl,
+      cover: b.cover?.src ? b.cover : preset?.cover || LIBRARY_BOOKS[0].cover,
+    };
+  });
+}
+
 export function App() {
   const [view, setViewState] = useState<PortalView>(() => getViewFromUrl());
   const [scrollProgress, setScrollProgress] = useState(0);
@@ -180,7 +237,7 @@ export function App() {
   const [authToken, setAuthToken] = useState<string>("");
   const [authRole, setAuthRole] = useState<"student" | "admin" | null>(null);
   const [loggedStudent, setLoggedStudent] = useState<StudentMember | null>(null);
-  const [studentTab, setStudentTab] = useState<StudentTab>("counter");
+  const [studentTab, setStudentTab] = useState<StudentTab>("allotments");
   const [profileDraft, setProfileDraft] = useState<StudentMember | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ text: string; isError?: boolean } | null>(null);
@@ -197,36 +254,68 @@ export function App() {
   const [showAdminPass, setShowAdminPass] = useState(false);
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
 
-  // QR Scanner Simulator state
-  const [scanMode, setScanMode] = useState<ScanMode>("issue");
-  const [bookQr, setBookQr] = useState(LIBRARY_BOOKS[0].qrCode);
-  const [lateDays, setLateDays] = useState(0);
-  const [scanning, setScanning] = useState(false);
-  const [scanFeedback, setScanFeedback] = useState<{ text: string; isError?: boolean } | null>(null);
-  const [scanLogs, setScanLogs] = useState<ScanLog[]>([]);
+  // RFID Allotment, Transaction, Penalty & ESP32 Device state
+  const [allotments, setAllotments] = useState<AllotmentRecord[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [penalties, setPenalties] = useState<PenaltyRecord[]>([]);
+  const [deviceLogs, setDeviceLogs] = useState<DeviceLogRecord[]>([]);
+  const [adminAlerts, setAdminAlerts] = useState<AdminAlertRecord[]>([]);
+  const [overdueAllotments, setOverdueAllotments] = useState<AllotmentRecord[]>([]);
+  const [allotFilter, setAllotFilter] = useState<
+    "All" | "Allotted" | "Consented" | "Issued" | "Returned" | "Declined" | "Expired"
+  >("All");
+  const [activeConsentPopup, setActiveConsentPopup] = useState<AllotmentRecord | null>(null);
+  const [intakePopupScan, setIntakePopupScan] = useState<{
+    uid: string;
+    known: boolean;
+    book: BookEdition | null;
+    message?: string;
+  } | null>(null);
+
+  // ESP32 Hardware Simulator Controls
+  const [espUid, setEspUid] = useState(LIBRARY_BOOKS[0].rfidUid || LIBRARY_BOOKS[0].qrCode);
+  const [espStudentUid, setEspStudentUid] = useState(
+    PROJECT_TEAM[3].rfidUid || PROJECT_TEAM[3].qrId
+  );
+  const [espMode, setEspMode] = useState<"intake" | "handover" | "return">("intake");
+  const [espOverdueDays, setEspOverdueDays] = useState(0);
+  const [espBusy, setEspBusy] = useState(false);
 
   // Admin Portal state
-  const [adminTab, setAdminTab] = useState<AdminTab>("issue");
-  const [adminStudentQr, setAdminStudentQr] = useState(PROJECT_TEAM[0].qrId);
-  const [adminBookQr, setAdminBookQr] = useState(LIBRARY_BOOKS[0].qrCode);
-  const [adminScanMode, setAdminScanMode] = useState<ScanMode>("issue");
-  const [adminLateDays, setAdminLateDays] = useState(0);
-  const [adminScanning, setAdminScanning] = useState(false);
+  const [adminTab, setAdminTab] = useState<AdminTab>("dashboard");
   const [inspectedUser, setInspectedUser] = useState<StudentMember | null>(null);
   const [userFilter, setUserFilter] = useState<"All" | "Active" | "Detained" | "Pending">("All");
+  const [stuDeptFilter, setStuDeptFilter] = useState("All");
+  const [stuClassFilter, setStuClassFilter] = useState("All");
+  const [stuDivFilter, setStuDivFilter] = useState("All");
+  const [newRfidUid, setNewRfidUid] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [newAuthor, setNewAuthor] = useState("");
   const [newCategory, setNewCategory] = useState("Core CS");
   const [newShelf, setNewShelf] = useState("Rack E1");
+  const [newTotalCopies, setNewTotalCopies] = useState<number>(6);
+  const [newBookIconUrl, setNewBookIconUrl] = useState<string>(BOOK_LOGO_CATALOG[0].url);
+  const [newBookCoverSrc, setNewBookCoverSrc] = useState<string>(
+    BOOK_COVER_PICTURE_PRESETS[0].url
+  );
+  const [avatarPickerTarget, setAvatarPickerTarget] = useState<
+    "student-profile" | "admin-create-stu" | null
+  >(null);
+  const [showCourseIconPicker, setShowCourseIconPicker] = useState(false);
+  const [securingBookUid, setSecuringBookUid] = useState<string | null>(null);
   const [newStuName, setNewStuName] = useState("");
   const [newStuRoll, setNewStuRoll] = useState("");
   const [newStuEnrol, setNewStuEnrol] = useState("");
+  const [newStuRfid, setNewStuRfid] = useState("");
   const [newStuDept, setNewStuDept] = useState("Computer Science & Engineering");
+  const [newStuClass, setNewStuClass] = useState("TY");
+  const [newStuDiv, setNewStuDiv] = useState("A");
   const [newStuYear, setNewStuYear] = useState("Third Year");
   const [newStuSem, setNewStuSem] = useState("Semester 6");
   const [newStuEmail, setNewStuEmail] = useState("");
   const [newStuPhone, setNewStuPhone] = useState("");
   const [newStuRole, setNewStuRole] = useState("Registered Student");
+  const [newStuAvatarUrl, setNewStuAvatarUrl] = useState<string>(AVATAR_PRESETS[0].url);
   const [adminMsg, setAdminMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [dashboardSearch, setDashboardSearch] = useState("");
   const [alertRequestMsg, setAlertRequestMsg] = useState<{ text: string; isError?: boolean } | null>(
@@ -241,7 +330,6 @@ export function App() {
   // Admin Reminder Settings (Gmail & SMS)
   const [settings, setSettings] = useState<ReminderSettingsState>(DEFAULT_SETTINGS);
   const [showGmailPass, setShowGmailPass] = useState(false);
-  const [showSmsKey, setShowSmsKey] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
   const navigate = (nextView: PortalView, sectionId?: string) => {
@@ -296,7 +384,7 @@ export function App() {
       .then((data) => {
         if (!active || !data) return;
         if (Array.isArray(data.books) && data.books.length) {
-          setBooks(data.books);
+          setBooks(withBookDefaults(data.books));
         }
       })
       .catch(() => {
@@ -306,6 +394,81 @@ export function App() {
       active = false;
     };
   }, []);
+
+  // naughtyduk/liquidGL WebGPU/WebGL real-time refractive glassmorphism on overview
+  useEffect(() => {
+    if (view !== "overview") return;
+    let cancelled = false;
+    const activeLenses: LiquidGLLens[] = [];
+
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      try {
+        const panes = liquidGL({
+          target: ".liquid-gl-pane",
+          snapshot: "#top",
+          resolution: 1.5,
+          zIndex: 4,
+          refraction: 0.015,
+          aberration: 0.25,
+          bevelDepth: 0.08,
+          bevelWidth: 0.14,
+          frost: 1.8,
+          shadow: true,
+          specular: true,
+          reveal: "none",
+          interaction: "fluid",
+          interactionStrength: 0.35,
+          interactionRadius: 0.32,
+          interactionViscosity: 0.65,
+          tint: "rgba(255, 253, 248, 0.26)",
+        });
+        if (Array.isArray(panes)) activeLenses.push(...panes);
+        else if (panes) activeLenses.push(panes);
+
+        const showcaseLens = liquidGL({
+          target: "#liquid-gl-lens",
+          snapshot: "#top",
+          resolution: 1.5,
+          zIndex: 6,
+          refraction: 0.025,
+          aberration: 0.55,
+          bevelDepth: 0.14,
+          bevelWidth: 0.22,
+          frost: 1.0,
+          shadow: true,
+          specular: true,
+          reveal: "none",
+          draggable: true,
+          interaction: "fluid",
+          interactionStrength: 0.5,
+          interactionRadius: 0.45,
+          interactionViscosity: 0.55,
+          magnify: 1.06,
+          tint: "rgba(255, 255, 255, 0.2)",
+        });
+        if (Array.isArray(showcaseLens)) activeLenses.push(...showcaseLens);
+        else if (showcaseLens) activeLenses.push(showcaseLens);
+
+        liquidGL.registerDynamic?.(".shelf-stage");
+        liquidGL.syncWith?.({ gsap: false });
+      } catch {
+        // Fallback to CSS backdrop-filter surfaces
+      }
+    }, 240);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      for (const lens of activeLenses) {
+        try {
+          lens?.destroy?.();
+        } catch {
+          // Ignore teardown race
+        }
+      }
+    };
+  }, [view]);
 
   const filteredCatalogue = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -325,15 +488,139 @@ export function App() {
     [books]
   );
 
+  const stateCounts = useMemo(
+    () => ({
+      available: books.filter((b) => b.status === "Available").length,
+      allotted: books.filter((b) => b.status === "Allotted").length,
+      consented: books.filter((b) => b.status === "Consented").length,
+      issued: books.filter((b) => b.status === "Issued").length,
+      declined: allotments.filter((a) => a.state === "Declined").length,
+      expired: allotments.filter((a) => a.state === "Expired").length,
+    }),
+    [books, allotments]
+  );
+
   const totalPendingPenalty = useMemo(
-    () => scanLogs.reduce((sum, l) => sum + (l.penalty || 0), 0),
-    [scanLogs]
+    () =>
+      penalties
+        .filter((p) => p.status === "Unpaid")
+        .reduce((sum, p) => sum + (p.amount || 0), 0),
+    [penalties]
   );
 
   const authHeaders = () => ({
     "Content-Type": "application/json",
     ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
   });
+
+  const applyAdminState = (st: Record<string, unknown>) => {
+    if (Array.isArray(st.books)) setBooks(withBookDefaults(st.books as BookEdition[]));
+    if (Array.isArray(st.students)) {
+      setStudents(
+        (st.students as StudentMember[]).map((s, i) => ({
+          ...PROJECT_TEAM[i % PROJECT_TEAM.length],
+          ...s,
+          avatarUrl: s.avatarUrl || PROJECT_TEAM[i % PROJECT_TEAM.length].avatarUrl,
+        }))
+      );
+    }
+    if (Array.isArray(st.allotments)) setAllotments(st.allotments as AllotmentRecord[]);
+    if (Array.isArray(st.transactions)) setTransactions(st.transactions as TransactionRecord[]);
+    if (Array.isArray(st.penalties)) setPenalties(st.penalties as PenaltyRecord[]);
+    if (Array.isArray(st.deviceLogs)) setDeviceLogs(st.deviceLogs as DeviceLogRecord[]);
+    if (Array.isArray(st.adminAlerts)) setAdminAlerts(st.adminAlerts as AdminAlertRecord[]);
+    if (Array.isArray(st.overdueAllotments))
+      setOverdueAllotments(st.overdueAllotments as AllotmentRecord[]);
+    if (st.settings) setSettings(st.settings as ReminderSettingsState);
+  };
+
+  const applyStudentDashboard = (dash: Record<string, unknown>) => {
+    if (Array.isArray(dash.books)) setBooks(withBookDefaults(dash.books as BookEdition[]));
+    if (Array.isArray(dash.allotments)) {
+      const list = dash.allotments as AllotmentRecord[];
+      setAllotments(list);
+      const pendingAllot = list.find((a) => a.state === "Allotted") || null;
+      if (pendingAllot) {
+        setActiveConsentPopup((prev) => prev || pendingAllot);
+      }
+    }
+    if (Array.isArray(dash.transactions)) setTransactions(dash.transactions as TransactionRecord[]);
+    if (Array.isArray(dash.penalties)) setPenalties(dash.penalties as PenaltyRecord[]);
+    if (dash.student && typeof dash.student === "object") {
+      const incoming = dash.student as StudentMember;
+      setLoggedStudent((prev) =>
+        prev ? { ...prev, ...incoming, avatarUrl: incoming.avatarUrl || prev.avatarUrl } : incoming
+      );
+      setProfileDraft((prev) =>
+        prev ? { ...prev, ...incoming, avatarUrl: incoming.avatarUrl || prev.avatarUrl } : incoming
+      );
+    }
+  };
+
+  const refreshAdminState = async (tokenOverride?: string) => {
+    const tok = tokenOverride || authToken;
+    if (!tok || tok.startsWith("local-")) return;
+    try {
+      const res = await fetch("/api/admin/state", {
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        const st = await res.json();
+        applyAdminState(st);
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  };
+
+  const refreshStudentDashboard = async (tokenOverride?: string) => {
+    const tok = tokenOverride || authToken;
+    if (!tok || tok.startsWith("local-")) return;
+    try {
+      const res = await fetch("/api/student/dashboard", {
+        headers: { Authorization: `Bearer ${tok}` },
+      });
+      if (res.ok) {
+        const dash = await res.json();
+        applyStudentDashboard(dash);
+      }
+    } catch {
+      // Ignore network hiccup
+    }
+  };
+
+  // Real-time SSE listener for ESP32 scans & allotment state changes
+  useEffect(() => {
+    if (!authToken || authToken.startsWith("local-") || typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/events");
+    const onRfidScan = (ev: MessageEvent) => {
+      try {
+        const payload = JSON.parse(ev.data);
+        if (authRole === "admin" && payload.mode === "intake") {
+          setIntakePopupScan({
+            uid: payload.uid,
+            known: Boolean(payload.known),
+            book: payload.book || null,
+            message: payload.message,
+          });
+          void refreshAdminState();
+        }
+      } catch {
+        // Ignore parse failure
+      }
+    };
+    const onAllotmentUpdated = () => {
+      if (authRole === "admin") void refreshAdminState();
+      if (authRole === "student") void refreshStudentDashboard();
+    };
+    es.addEventListener("rfid_scan", onRfidScan);
+    es.addEventListener("allotment_updated", onAllotmentUpdated);
+    return () => {
+      es.removeEventListener("rfid_scan", onRfidScan);
+      es.removeEventListener("allotment_updated", onAllotmentUpdated);
+      es.close();
+    };
+  }, [authToken, authRole]);
 
   const handleStudentLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -357,24 +644,21 @@ export function App() {
       setAuthRole("student");
       const matched =
         students.find((s) => s.enrolmentNo === data.user?.enrolmentNo) || data.user;
-      const merged = { ...matched, ...data.user };
+      const merged = {
+        ...matched,
+        ...data.user,
+        avatarUrl: data.user?.avatarUrl || matched?.avatarUrl || AVATAR_PRESETS[0].url,
+      };
       setLoggedStudent(merged);
       setProfileDraft({ ...merged });
-
-      const dashRes = await fetch("/api/student/dashboard", {
-        headers: { Authorization: `Bearer ${data.token}` },
-      });
-      if (dashRes.ok) {
-        const dash = await dashRes.json();
-        if (Array.isArray(dash.logs)) setScanLogs(dash.logs);
-      }
+      await refreshStudentDashboard(data.token);
     } catch {
       const id = stuIdentifier.trim().toLowerCase();
       const matched = students.find(
         (s) =>
           s.enrolmentNo.toLowerCase() === id ||
           s.rollNo.toLowerCase() === id ||
-          s.qrId.toLowerCase() === id
+          (s.rfidUid || s.qrId).toLowerCase() === id
       );
       if (
         !matched ||
@@ -410,24 +694,7 @@ export function App() {
       }
       setAuthToken(data.token);
       setAuthRole("admin");
-
-      const stateRes = await fetch("/api/admin/state", {
-        headers: { Authorization: `Bearer ${data.token}` },
-      });
-      if (stateRes.ok) {
-        const st = await stateRes.json();
-        if (Array.isArray(st.books)) setBooks(st.books);
-        if (Array.isArray(st.students)) {
-          setStudents(
-            st.students.map((s: StudentMember, i: number) => ({
-              ...PROJECT_TEAM[i % PROJECT_TEAM.length],
-              ...s,
-            }))
-          );
-        }
-        if (Array.isArray(st.logs)) setScanLogs(st.logs);
-        if (st.settings) setSettings(st.settings);
-      }
+      await refreshAdminState(data.token);
     } catch {
       if (adminUsername.trim() === "librarian" && adminPassword === "ycp@2026") {
         setAuthToken("local-admin-token");
@@ -450,8 +717,13 @@ export function App() {
     setLoggedStudent(null);
     setProfileDraft(null);
     setProfileMsg(null);
-    setScanLogs([]);
-    setScanFeedback(null);
+    setAllotments([]);
+    setTransactions([]);
+    setPenalties([]);
+    setDeviceLogs([]);
+    setAdminAlerts([]);
+    setActiveConsentPopup(null);
+    setIntakePopupScan(null);
     setAdminMsg(null);
     setStuPasscode("");
     setAdminPassword("");
@@ -510,11 +782,11 @@ export function App() {
   const handleDownloadDossier = () => {
     if (!profileDraft) return;
     const lines = [
-      "AI QR LIBRARY — STUDENT ACADEMIC & LIBRARY DOSSIER",
+      "AI RFID LIBRARY — STUDENT ACADEMIC & LIBRARY DOSSIER",
       "====================================================",
       `Name: ${profileDraft.name}`,
       `PRN / Enrolment No: ${profileDraft.enrolmentNo}`,
-      `Roll No: ${profileDraft.rollNo} | QR ID: ${profileDraft.qrId}`,
+      `Roll No: ${profileDraft.rollNo} | RFID Card: ${profileDraft.rfidUid || profileDraft.qrId}`,
       `College: ${profileDraft.college || "YCP College of Engineering, Ichalkaranji"}`,
       `Department: ${profileDraft.department}`,
       `Year & Semester: ${profileDraft.year || "Third Year"} · ${profileDraft.semester || "Semester 6"}`,
@@ -535,197 +807,306 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleQrScan = async (e: FormEvent) => {
-    e.preventDefault();
-    const activeStudentQr = loggedStudent?.qrId || PROJECT_TEAM[3].qrId;
-    setScanning(true);
-    setScanFeedback(null);
-
+  const handleEsp32Scan = async (override?: {
+    uid?: string;
+    mode?: "intake" | "handover" | "return";
+    studentUid?: string;
+    overdueDays?: number;
+  }) => {
+    const uid = (override?.uid ?? espUid).trim().toUpperCase();
+    const mode = override?.mode ?? espMode;
+    const studentUid = (override?.studentUid ?? espStudentUid).trim().toUpperCase();
+    const overdueDays = override?.overdueDays ?? espOverdueDays;
+    if (!uid) return;
+    setEspBusy(true);
+    setAdminMsg(null);
     try {
-      const res = await fetch("/api/scan", {
+      const res = await fetch("/api/rfid/scan", {
         method: "POST",
-        headers: authHeaders(),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          studentQr: activeStudentQr,
-          bookQr,
-          mode: scanMode,
-          lateDays: scanMode === "return" ? lateDays : 0,
+          device_key: settings.deviceApiKey || "ESP32-LIB-2026",
+          uid,
+          mode,
+          ...(mode === "handover" ? { student_uid: studentUid } : {}),
+          ...(mode === "return" && overdueDays > 0 ? { overdue_days: overdueDays } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setScanFeedback({ text: data?.error || "Scan rejected.", isError: true });
+        setAdminMsg({ text: data?.error || "ESP32 scan rejected.", isError: true });
       } else {
-        if (Array.isArray(data.books)) setBooks(data.books);
-        if (data.entry) setScanLogs((prev) => [data.entry, ...prev].slice(0, 12));
-        setScanFeedback({ text: data.entry?.detail || "QR scan recorded." });
+        setAdminMsg({ text: data.message || `ESP32 ${mode} processed (${uid}).` });
+        if (mode === "intake") {
+          setIntakePopupScan({
+            uid: data.uid || uid,
+            known: Boolean(data.known),
+            book: data.book || null,
+            message: data.message,
+          });
+        }
+        await refreshAdminState();
       }
     } catch {
-      const entry: ScanLog = {
-        id: `LOG-${Date.now()}`,
-        studentQr: activeStudentQr,
-        mode:
-          scanMode === "study"
-            ? "Study Mode"
-            : scanMode === "issue"
-              ? "Book Issue"
-              : "Book Return",
-        detail:
-          scanMode === "study"
-            ? "Entry recorded · Exit timer active"
-            : scanMode === "issue"
-              ? `Issued ${bookQr} · ${settings.leadDays}-day reminder scheduled`
-              : `Returned ${bookQr} · Penalty ₹${Math.max(0, lateDays) * 10}`,
-        penalty: scanMode === "return" ? Math.max(0, lateDays) * 10 : 0,
-      };
-      setScanLogs((prev) => [entry, ...prev].slice(0, 12));
-      setScanFeedback({ text: entry.detail });
+      setAdminMsg({ text: "Could not reach Flask ESP32 endpoint (/api/rfid/scan).", isError: true });
     } finally {
-      setScanning(false);
+      setEspBusy(false);
     }
+  };
+
+  const handleAdminAllocate = async (bookUid: string, studentEnrolmentNo: string): Promise<boolean> => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/allocate", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ bookRfidUid: bookUid, studentEnrolmentNo }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminMsg({ text: data?.error || "Allocation failed.", isError: true });
+        return false;
+      }
+      setAdminMsg({ text: data.message || "Book allotted to student!" });
+      await refreshAdminState();
+      return true;
+    } catch {
+      setAdminMsg({ text: "Backend unreachable while allocating book.", isError: true });
+      return false;
+    }
+  };
+
+  const handleQuickRegisterTagBook = async (payload: {
+    rfidUid: string;
+    title: string;
+    author: string;
+    category: string;
+    shelf: string;
+    totalCopies: number;
+    iconUrl: string;
+    coverSrc: string;
+  }): Promise<BookEdition | null> => {
+    try {
+      const res = await fetch("/api/admin/books", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (res.ok && data.book) {
+        if (Array.isArray(data.books)) setBooks(withBookDefaults(data.books));
+        setAdminMsg({ text: `Registered tag ${payload.rfidUid} as ${data.book.title}.` });
+        return data.book as BookEdition;
+      }
+      setAdminMsg({ text: data?.error || "Tag registration failed.", isError: true });
+    } catch {
+      setAdminMsg({ text: "Unable to register tag right now.", isError: true });
+    }
+    return null;
+  };
+
+  const handleStudentRespondAllotment = async (
+    allotmentId: string,
+    payload: { decision: "consent" | "decline"; pickupSlot?: string; consentAccepted?: boolean }
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/student/allotments/${allotmentId}/respond`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileMsg({ text: data?.error || "Unable to submit response.", isError: true });
+        return false;
+      }
+      setProfileMsg({ text: data.message || "Response saved." });
+      await refreshStudentDashboard();
+      return true;
+    } catch {
+      setProfileMsg({ text: "Unable to submit allotment response.", isError: true });
+      return false;
+    }
+  };
+
+  const handleStudentSecureBook = async (book: BookEdition) => {
+    const uid = (book.rfidUid || book.qrCode).toUpperCase();
+    setSecuringBookUid(uid);
+    setProfileMsg(null);
+    try {
+      const res = await fetch("/api/student/books/secure", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ rfidUid: uid }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setProfileMsg({ text: data?.error || "Unable to secure book copy.", isError: true });
+      } else {
+        if (Array.isArray(data.books)) {
+          setBooks(withBookDefaults(data.books));
+          if (selectedBook) {
+            const updated = data.books.find((x: BookEdition) => (x.rfidUid || x.qrCode).toUpperCase() === uid);
+            if (updated) setSelectedBook(withBookDefaults([updated])[0]);
+          }
+        }
+        setProfileMsg({ text: data.message || `Secured copy of ${book.title}.` });
+        await refreshStudentDashboard();
+        if (data.allotment) {
+          setActiveConsentPopup(data.allotment);
+        }
+      }
+    } catch {
+      setProfileMsg({ text: "Backend unreachable while securing book.", isError: true });
+    } finally {
+      setSecuringBookUid(null);
+    }
+  };
+
+  const handleUpdateBookStock = async (rfidUid: string, delta: number) => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/books/stock", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ rfidUid, delta }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.books)) {
+        setBooks(withBookDefaults(data.books));
+        setAdminMsg({ text: data.message || `Updated stock for ${rfidUid}.` });
+      } else {
+        setAdminMsg({ text: data?.error || "Failed to update copy stock.", isError: true });
+      }
+    } catch {
+      setAdminMsg({ text: "Backend unreachable while adjusting stock.", isError: true });
+    }
+  };
+
+  const handlePayPenalty = async (id: string) => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/penalties/pay", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.penalties)) {
+        setPenalties(data.penalties);
+        setAdminMsg({ text: "Penalty marked Paid in SQLite." });
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    setPenalties((prev) => prev.map((p) => (p.id === id ? { ...p, status: "Paid" } : p)));
+  };
+
+  const handleRunScheduler = async () => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/scheduler/run", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ forceSend: true }),
+      });
+      const data = await res.json();
+      setAdminMsg({ text: data.message || "Scheduler sweep finished.", isError: !res.ok });
+      await refreshAdminState();
+    } catch {
+      setAdminMsg({ text: "Scheduler sweep trigger failed.", isError: true });
+    }
+  };
+
+  const handleClearAdminAlerts = async () => {
+    try {
+      await fetch("/api/admin/alerts/clear", { method: "POST", headers: authHeaders() });
+    } catch {
+      // Ignore
+    }
+    setAdminAlerts((prev) => prev.map((a) => ({ ...a, is_read: 1 })));
+  };
+
+  const handleNewBookCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setNewBookCoverSrc(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleNewStuPfpUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") setNewStuAvatarUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleAdminAddBook = async (e: FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
     setAdminMsg(null);
+    const chosenCover = newBookCoverSrc.trim() || BOOK_COVER_PICTURE_PRESETS[0].url;
     try {
       const res = await fetch("/api/admin/books", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
+          rfidUid: newRfidUid.trim().toUpperCase(),
           title: newTitle.trim(),
           author: newAuthor.trim() || "Faculty Press",
           category: newCategory.trim() || "Core CS",
           shelf: newShelf.trim() || "Rack E1",
+          totalCopies: Math.max(1, Number(newTotalCopies) || 6),
+          iconUrl: newBookIconUrl,
+          coverSrc: chosenCover,
         }),
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.books)) {
-        setBooks(data.books);
-        setAdminMsg({ text: `Added ${data.book.qrCode} (${data.book.title}) to inventory.` });
+        setBooks(withBookDefaults(data.books));
+        setAdminMsg({ text: `Registered RFID tag ${data.book.rfidUid || data.book.qrCode} (${data.book.title}).` });
       } else {
         setAdminMsg({ text: data?.error || "Unable to add book.", isError: true });
       }
     } catch {
       const nextNum = 101 + books.length;
-      const qrCode = `LIB-QR-${nextNum}`;
+      const rfidUid = newRfidUid.trim().toUpperCase() || `E280-${nextNum}Z`;
       setBooks((prev) => [
         ...prev,
         {
           id: `book-${Date.now()}`,
-          qrCode,
+          qrCode: rfidUid,
+          rfidUid,
           title: newTitle.trim(),
           author: newAuthor.trim() || "Faculty Press",
           subtitle: `Available · ${newShelf}`,
-          label: qrCode,
+          label: rfidUid,
           category: newCategory.trim() || "Core CS",
           shelf: newShelf.trim() || "Rack E1",
           status: "Available",
+          totalCopies: Math.max(1, Number(newTotalCopies) || 6),
+          availableCopies: Math.max(1, Number(newTotalCopies) || 6),
           demandScore: 88,
           summary: `Added via Admin Portal · Shelved at ${newShelf}.`,
           spineColor: "#1E2A3A",
           textColor: "#FFFFFF",
           coverColor: "#26364A",
-          cover: LIBRARY_BOOKS[0].cover,
+          iconUrl: newBookIconUrl,
+          cover: { src: chosenCover, alt: newTitle.trim() },
         },
       ]);
-      setAdminMsg({ text: `Added ${qrCode} locally.` });
+      setAdminMsg({ text: `Added ${rfidUid} locally.` });
     }
+    setNewRfidUid("");
     setNewTitle("");
     setNewAuthor("");
-  };
-
-  const handleToggleBookStatus = async (qr: string) => {
-    try {
-      const res = await fetch("/api/admin/books/toggle", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ qrCode: qr }),
-      });
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.books)) {
-        setBooks(data.books);
-        return;
-      }
-    } catch {
-      // Fallback
-    }
-    setBooks((prev) =>
-      prev.map((b) =>
-        b.qrCode === qr
-          ? {
-              ...b,
-              status: b.status === "Available" ? "Issued" : "Available",
-              subtitle: `${b.status === "Available" ? "Issued" : "Available"} · ${b.shelf}`,
-            }
-          : b
-      )
-    );
-  };
-
-  const handleAdminDeskScan = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!adminStudentQr || !adminBookQr) return;
-    setAdminScanning(true);
-    setAdminMsg(null);
-    const selectedStu = students.find((s) => s.qrId === adminStudentQr);
-    try {
-      const res = await fetch("/api/scan", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({
-          studentQr: adminStudentQr,
-          bookQr: adminBookQr,
-          mode: adminScanMode,
-          lateDays: adminScanMode === "return" ? adminLateDays : 0,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setAdminMsg({ text: data?.error || "Counter transaction failed.", isError: true });
-      } else {
-        if (Array.isArray(data.books)) setBooks(data.books);
-        if (data.entry) setScanLogs((prev) => [data.entry, ...prev]);
-        const targetLabel = selectedStu ? `${selectedStu.name} (${selectedStu.rollNo})` : adminStudentQr;
-        setAdminMsg({
-          text: `${adminScanMode.toUpperCase()} completed for ${targetLabel}: ${data.entry?.detail || adminBookQr}`,
-        });
-      }
-    } catch {
-      const book = books.find((b) => b.qrCode === adminBookQr);
-      const nextStatus = adminScanMode === "issue" ? "Issued" : "Available";
-      const penalty = adminScanMode === "return" ? Math.max(0, adminLateDays) * 10 : 0;
-      const entry: ScanLog = {
-        id: `adm-${Date.now()}`,
-        studentQr: adminStudentQr,
-        mode:
-          adminScanMode === "study"
-            ? "Study Mode"
-            : adminScanMode === "issue"
-              ? "Issued (Admin)"
-              : "Returned (Admin)",
-        detail: `${book?.title || adminBookQr} · ${nextStatus}`,
-        penalty,
-      };
-      setBooks((prev) =>
-        prev.map((b) =>
-          b.qrCode === adminBookQr
-            ? {
-                ...b,
-                status: adminScanMode === "study" ? b.status : nextStatus,
-                subtitle: `${adminScanMode === "study" ? b.status : nextStatus} · ${b.shelf}`,
-              }
-            : b
-        )
-      );
-      setScanLogs((prev) => [entry, ...prev]);
-      setAdminMsg({
-        text: `${adminScanMode.toUpperCase()} recorded locally for ${selectedStu?.name || adminStudentQr}.`,
-      });
-    } finally {
-      setAdminScanning(false);
-    }
   };
 
   const handleAdminAddStudent = async (e: FormEvent) => {
@@ -738,16 +1119,20 @@ export function App() {
       parts.length >= 2
         ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
         : trimmedName.slice(0, 2).toUpperCase();
+    const stuRfid = newStuRfid.trim().toUpperCase() || `RFID-STU-${newStuEnrol.trim().slice(-4)}`;
     const newStudent: StudentMember = {
       rollNo: newStuRoll.trim(),
       enrolmentNo: newStuEnrol.trim(),
       name: trimmedName,
-      qrId: `STU-QR-${newStuEnrol.trim()}`,
+      qrId: stuRfid,
+      rfidUid: stuRfid,
       department: newStuDept.trim() || "Computer Science & Engineering",
+      className: newStuClass,
+      division: newStuDiv,
       role: newStuRole.trim() || "Registered Student",
       avatarBg: "#192433",
       initials,
-      avatarUrl: PROJECT_TEAM[students.length % PROJECT_TEAM.length]?.avatarUrl || PROJECT_TEAM[0].avatarUrl,
+      avatarUrl: newStuAvatarUrl || AVATAR_PRESETS[students.length % AVATAR_PRESETS.length].url,
       year: newStuYear,
       semester: newStuSem,
       email: newStuEmail.trim() || `${trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@ycp.edu.in`,
@@ -771,16 +1156,15 @@ export function App() {
       } else {
         setStudents((prev) => [...prev, data.student || newStudent]);
       }
-      setAdminStudentQr((data.student || newStudent).qrId);
-      setAdminMsg({ text: `Created user ${newStudent.name} (${newStudent.qrId}).` });
+      setAdminMsg({ text: `Created student ${newStudent.name} (${stuRfid}).` });
     } catch {
       setStudents((prev) => [...prev, newStudent]);
-      setAdminStudentQr(newStudent.qrId);
-      setAdminMsg({ text: `Created user ${newStudent.name} locally.` });
+      setAdminMsg({ text: `Created student ${newStudent.name} locally.` });
     }
     setNewStuName("");
     setNewStuRoll("");
     setNewStuEnrol("");
+    setNewStuRfid("");
     setNewStuEmail("");
     setNewStuPhone("");
   };
@@ -814,19 +1198,6 @@ export function App() {
           : s
       )
     );
-  };
-
-  const handleClearPenalty = async (id: string) => {
-    try {
-      await fetch("/api/admin/clear-penalty", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ id }),
-      });
-    } catch {
-      // Fallback
-    }
-    setScanLogs((prev) => prev.map((l) => (l.id === id ? { ...l, penalty: 0 } : l)));
   };
 
   const handleSaveSettings = async (e: FormEvent) => {
@@ -979,8 +1350,8 @@ export function App() {
         aria-hidden="true"
       />
 
-      {/* ── Frosted Glass Sticky Navbar ── */}
-      <header className="site-header">
+      {/* ── Frosted Liquid Glass Sticky Navbar ── */}
+      <header className="site-header" data-liquid-ignore="true">
         <div className="container header-inner">
           <a
             href="/"
@@ -1055,7 +1426,7 @@ export function App() {
               <div className="container">
                 <div className="hero-top">
                   <h1 className="hero-title">
-                    Smart <span style={{ color: "#e63946" }}>QR</span> Library,{" "}
+                    Smart <span style={{ color: "#e63946" }}>RFID</span> Library,{" "}
                     <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
                       Reimagined
                     </span>
@@ -1082,6 +1453,17 @@ export function App() {
                     >
                       Live Catalogue
                     </InteractiveHoverButton>
+                  </div>
+
+                  <div className="liquid-gl-lens-dock">
+                    <div
+                      id="liquid-gl-lens"
+                      className="liquid-gl-draggable-pill"
+                      title="Drag this Liquid Glass lens across the page"
+                    >
+                      <span className="liquid-gl-dot" aria-hidden="true" />
+                      <span>Drag Liquid Glass Lens · WebGPU / WebGL Refraction</span>
+                    </div>
                   </div>
                 </div>
 
@@ -1112,12 +1494,12 @@ export function App() {
                   <ShelfPlanter side="right" />
                 </div>
 
-                <div className="metrics-strip tabular-nums">
+                <div className="metrics-strip liquid-gl-pane tabular-nums">
                   <div className="metric-item">
                     <div className="metric-value">
                       <NumberTicker value={books.length} />
                     </div>
-                    <div className="metric-label">QR-indexed library volumes</div>
+                    <div className="metric-label">RFID-tagged library volumes</div>
                   </div>
                   <div className="metric-item">
                     <div className="metric-value">
@@ -1149,15 +1531,15 @@ export function App() {
                     <div className="section-kicker">AI Catalogue</div>
                     <h2 className="section-title">Live Rack Availability</h2>
                   </div>
-                  <p className="section-desc">Search by title, subject, or QR tag.</p>
+                  <p className="section-desc">Search by title, subject, or RFID tag.</p>
                 </div>
 
-                <div className="search-bar">
+                <div className="search-bar liquid-gl-pane" style={{ padding: 8, borderRadius: 16 }}>
                   <div className="search-input-wrap">
                     <Search size={16} color="var(--dusk-300)" />
                     <input
                       type="text"
-                      placeholder="Search books, authors, or LIB-QR code..."
+                      placeholder="Search books, authors, or E280 RFID tag..."
                       aria-label="Smart book search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
@@ -1174,22 +1556,35 @@ export function App() {
                   {filteredCatalogue.map((book) => (
                     <MagicCard key={book.id}>
                       <div className="edition-card-body">
-                        <div className="edition-swatch-row">
-                          <div
-                            className="edition-swatch"
-                            style={{ backgroundColor: book.spineColor }}
-                            aria-hidden="true"
+                        <div
+                          className="edition-picture-frame"
+                          style={{ backgroundColor: book.coverColor || book.spineColor }}
+                        >
+                          <img
+                            src={book.cover.src}
+                            alt={book.cover.alt || book.title}
+                            className="edition-cover-img"
                           />
+                          <div className="edition-picture-scrim" />
+                          {book.iconUrl && (
+                            <span className="edition-logo-badge" title={book.category}>
+                              <img src={book.iconUrl} alt="" />
+                            </span>
+                          )}
                           <span
                             className={`status-badge ${
                               book.status === "Available" ? "available" : "issued"
                             }`}
+                            style={{ position: "absolute", top: 8, right: 8, zIndex: 2 }}
                           >
                             {book.status}
                           </span>
                         </div>
                         <div className="edition-category">
-                          {book.qrCode} · {book.category}
+                          {book.rfidUid || book.qrCode} · {book.category} ·{" "}
+                          <strong>
+                            {book.availableCopies ?? 6}/{book.totalCopies ?? 6} copies
+                          </strong>
                         </div>
                         <h3 className="edition-title">{book.title}</h3>
                         <div className="edition-footer" style={{ marginTop: "auto" }}>
@@ -1220,7 +1615,7 @@ export function App() {
                     <h2 className="section-title">Five-Layer Signal Flow</h2>
                   </div>
                   <p className="section-desc">
-                    QR Scanner → Logic → AI &amp; Scheduler → Database → Gmail &amp; SMS.
+                    ESP32 RFID → Flask API → Consent &amp; Policy → SQLite → SMTP &amp; SMS Hook.
                   </p>
                 </div>
 
@@ -1285,20 +1680,20 @@ export function App() {
             {/* ── Bottom Get Started Launch Section ── */}
             <section className="launch-section" id="get-started">
               <div className="container">
-                <div className="launch-card">
+                <div className="launch-card liquid-gl-pane">
                   <BorderBeam />
                   <div className="launch-copy">
                     <div className="section-kicker">Launch Campus Library</div>
                     <h2 className="launch-title">
                       Ready to explore with instant{" "}
                       <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
-                        QR Access
+                        RFID Access
                       </span>
                       ?
                     </h2>
                     <p className="launch-desc">
-                      Sign in with your student ID to enter Study Mode, borrow books, and receive
-                      automated reminders.
+                      Sign in with your Student RFID or Enrolment ID to consent to allotments, pick
+                      your counter pickup slot, and track due dates.
                     </p>
                   </div>
 
@@ -1333,7 +1728,7 @@ export function App() {
                     <img src={logoSvg} alt="AI Library" />
                   </div>
                   <h2 className="brilliant-auth-title">Sign in</h2>
-                  <p className="brilliant-auth-sub">Student QR Library Portal</p>
+                  <p className="brilliant-auth-sub">Student RFID Library Portal</p>
 
                   <form onSubmit={handleStudentLogin}>
                     <div className="brilliant-input-group">
@@ -1401,7 +1796,7 @@ export function App() {
                   </div>
 
                   <div className="brilliant-footer-note">
-                    YCP Smart QR Library · CSE (2026–27) Student Card &amp; Alert Access
+                    YCP Smart RFID Library · CSE (2026–27) Student Card &amp; Alert Access
                   </div>
                 </div>
               </section>
@@ -1412,7 +1807,7 @@ export function App() {
                     <div className="kept-brand-row">
                       <div className="kept-brand-left">
                         <span className="kept-brand-mark">
-                          <QrCode size={15} />
+                          <Radio size={15} />
                         </span>
                         <span className="kept-brand-name">AI Library</span>
                       </div>
@@ -1437,22 +1832,79 @@ export function App() {
                     <button
                       type="button"
                       className="kept-primary-black-btn"
-                      onClick={() => setStudentTab("counter")}
+                      onClick={() => {
+                        const pending = allotments.find((a) => a.state === "Allotted");
+                        if (pending) setActiveConsentPopup(pending);
+                        else setStudentTab("allotments");
+                      }}
                     >
-                      <Plus size={15} />
-                      <span>Scan Book QR</span>
+                      <Bell size={15} />
+                      <span>
+                        {allotments.some((a) => a.state === "Allotted")
+                          ? "Respond to Allotment"
+                          : "My Allotments"}
+                      </span>
                     </button>
 
                     <button
                       type="button"
-                      className={`admin-nav-btn ${studentTab === "counter" ? "active" : ""}`}
-                      onClick={() => setStudentTab("counter")}
+                      className={`admin-nav-btn ${studentTab === "allotments" ? "active" : ""}`}
+                      onClick={() => setStudentTab("allotments")}
                     >
                       <span className="kept-nav-left">
-                        <QrCode size={16} />
-                        <span>Overview &amp; QR</span>
+                        <Radio size={16} />
+                        <span>My Allotments</span>
                       </span>
-                      <span className="kept-nav-pill">{scanLogs.length}</span>
+                      <span className="kept-nav-pill blue">
+                        {allotments.filter((a) => a.state === "Allotted").length}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "issued" ? "active" : ""}`}
+                      onClick={() => setStudentTab("issued")}
+                    >
+                      <span className="kept-nav-left">
+                        <BookOpen size={16} />
+                        <span>Issued &amp; Due Dates</span>
+                      </span>
+                      <span className="kept-nav-pill">
+                        {
+                          allotments.filter(
+                            (a) => a.state === "Issued" || a.state === "Consented"
+                          ).length
+                        }
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "penalties" ? "active" : ""}`}
+                      onClick={() => setStudentTab("penalties")}
+                    >
+                      <span className="kept-nav-left">
+                        <AlertTriangle size={16} />
+                        <span>Penalties</span>
+                      </span>
+                      <span className="kept-nav-pill">
+                        ₹
+                        {penalties
+                          .filter((p) => p.status === "Unpaid")
+                          .reduce((s, p) => s + p.amount, 0)}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${studentTab === "history" ? "active" : ""}`}
+                      onClick={() => setStudentTab("history")}
+                    >
+                      <span className="kept-nav-left">
+                        <Clock size={16} />
+                        <span>History</span>
+                      </span>
+                      <span className="kept-nav-pill">{transactions.length}</span>
                     </button>
 
                     <button
@@ -1486,7 +1938,7 @@ export function App() {
                       onClick={() => setStudentTab("alerts")}
                     >
                       <span className="kept-nav-left">
-                        <Bell size={16} />
+                        <Mail size={16} />
                         <span>Due-Date Alerts</span>
                       </span>
                       <span className="kept-nav-pill">{settings.leadDays}d</span>
@@ -1526,16 +1978,19 @@ export function App() {
                         <span>AI Library</span>
                         <span>&gt;</span>
                         <strong>
-                          {studentTab === "counter" && "Overview"}
+                          {studentTab === "allotments" && "My Allotments"}
+                          {studentTab === "issued" && "Issued Books & Due Dates"}
+                          {studentTab === "penalties" && "Penalties"}
+                          {studentTab === "history" && "History"}
                           {studentTab === "profile" && "Student Profile & PFP"}
                           {studentTab === "recommendations" && "AI Book Discovery"}
-                          {studentTab === "alerts" && "Gmail & SMS Alerts"}
+                          {studentTab === "alerts" && "Gmail Alerts & Consent"}
                         </strong>
                       </div>
                       <div className="kept-header-right">
                         <span className="kept-date-pill">
-                          <QrCode size={13} />
-                          {loggedStudent.qrId}
+                          <Cpu size={13} />
+                          {loggedStudent.rfidUid || loggedStudent.qrId}
                         </span>
                       </div>
                     </div>
@@ -1547,8 +2002,10 @@ export function App() {
                             Welcome back, {(profileDraft || loggedStudent).name.split(" ")[0]}
                           </h1>
                           <p className="kept-welcome-sub">
-                            {(profileDraft || loggedStudent).semester || "Semester 6"} · Due alerts dispatched{" "}
-                            {settings.leadDays} days before deadline via Gmail &amp; SMS.
+                            {(profileDraft || loggedStudent).className || "TY"}-
+                            {(profileDraft || loggedStudent).division || "B"} ·{" "}
+                            {(profileDraft || loggedStudent).semester || "Semester 6"} · Loan policy:{" "}
+                            {settings.loanDays} days (₹{settings.penaltyRate}/day overdue)
                           </p>
                         </div>
                         <div className="kept-welcome-actions">
@@ -1570,194 +2027,391 @@ export function App() {
                       <div className="kept-kpi-grid-3 tabular-nums">
                         <div className="kept-card">
                           <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Books Available</span>
+                            <span className="kept-kpi-label">Pending Allotments</span>
                             <span className="kept-icon-badge blue">
+                              <Radio size={15} />
+                            </span>
+                          </div>
+                          <div className="kept-kpi-value">
+                            {allotments.filter((a) => a.state === "Allotted").length}
+                            <span className="kept-num-muted"> awaiting consent</span>
+                          </div>
+                          <div className="kept-trend-row">
+                            <span className="kept-trend-pill blue">
+                              {allotments.filter((a) => a.state === "Consented").length} consented
+                            </span>
+                            <span>{settings.consentTimeoutHours}h expiry window</span>
+                          </div>
+                        </div>
+
+                        <div className="kept-card">
+                          <div className="kept-kpi-top">
+                            <span className="kept-kpi-label">Issued Books</span>
+                            <span className="kept-icon-badge green">
                               <BookOpen size={15} />
                             </span>
                           </div>
                           <div className="kept-kpi-value">
-                            {availableCount}
-                            <span className="kept-num-muted">/{books.length}</span>
+                            {allotments.filter((a) => a.state === "Issued").length}
+                            <span className="kept-num-muted">/{settings.issueLimit} limit</span>
                           </div>
                           <div className="kept-trend-row">
                             <span className="kept-trend-pill green">
-                              +{Math.round((availableCount / Math.max(1, books.length)) * 100)}%
+                              {settings.loanDays}-day loan
                             </span>
-                            <span>ready for QR issue</span>
+                            <span>RFID counter verified</span>
                           </div>
                         </div>
 
                         <div className="kept-card">
                           <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Reading Streak</span>
-                            <span className="kept-icon-badge green">
-                              <Sparkles size={15} />
-                            </span>
-                          </div>
-                          <div className="kept-kpi-value">
-                            {profileDraft?.streakDays ?? 14}
-                            <span className="kept-num-muted"> days</span>
-                          </div>
-                          <div className="kept-trend-row">
-                            <span className="kept-trend-pill green">
-                              +{profileDraft?.points ?? 420} pts
-                            </span>
-                            <span>Study Mode verified</span>
-                          </div>
-                        </div>
-
-                        <div className="kept-card">
-                          <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Library Score &amp; Fines</span>
+                            <span className="kept-kpi-label">My Unpaid Penalties</span>
                             <span className="kept-icon-badge amber">
-                              <Bell size={15} />
+                              <AlertTriangle size={15} />
                             </span>
                           </div>
                           <div className="kept-kpi-value">
-                            ₹{scanLogs.reduce((s, l) => s + l.penalty, 0)}
+                            ₹
+                            {penalties
+                              .filter((p) => p.status === "Unpaid")
+                              .reduce((s, p) => s + p.amount, 0)}
                             <span className="kept-num-muted">.00</span>
                           </div>
                           <div className="kept-trend-row">
-                            <span className="kept-trend-pill blue">
-                              {profileDraft?.readinessScore ?? 88}% ready
-                            </span>
-                            <span>₹10/day late fee rule</span>
+                            <span className="kept-trend-pill amber">₹{settings.penaltyRate}/day</span>
+                            <span>after due date</span>
                           </div>
                         </div>
                       </div>
 
-                      {studentTab === "counter" && (
-                        <>
+                      {profileMsg && (
+                        <div
+                          className={`subscribe-status ${profileMsg.isError ? "error" : ""}`}
+                          style={{ marginBottom: 16, marginTop: 0 }}
+                        >
+                          {profileMsg.text}
+                        </div>
+                      )}
+
+                      {studentTab === "allotments" && (
+                        <div>
+                          {allotments.some((a) => a.state === "Allotted") && (
+                            <div
+                              className="kept-card"
+                              style={{
+                                marginBottom: 18,
+                                background: "#fffbeb",
+                                borderColor: "#fde68a",
+                                display: "flex",
+                                flexWrap: "wrap",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 12,
+                              }}
+                            >
+                              <div>
+                                <strong style={{ color: "#92400e", fontSize: "0.96rem" }}>
+                                  Action Required: You have a pending book allotment!
+                                </strong>
+                                <div style={{ fontSize: "0.82rem", color: "#78350f" }}>
+                                  Respond Yes / No within {settings.consentTimeoutHours} hours to pick
+                                  your collection slot or release the book.
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="kept-primary-black-btn inline"
+                                onClick={() =>
+                                  setActiveConsentPopup(
+                                    allotments.find((a) => a.state === "Allotted") || null
+                                  )
+                                }
+                              >
+                                Open Allotment Prompt
+                              </button>
+                            </div>
+                          )}
+
                           <div className="kept-bento-row">
                             <KeptActivityChart
-                              title="Reading & Issue Activity"
-                              subtitle="Books issued vs Study Mode check-ins"
-                              headlineValue={`${books.length - availableCount + scanLogs.length}`}
-                              headlineSuffix=" sessions"
-                              primaryLegend="Study Mode"
-                              secondaryLegend="Book Issues"
-                              activeCountPrimary={18 + scanLogs.length}
-                              activeCountSecondary={books.length - availableCount + 4}
+                              title="My Borrowing & Consent Activity"
+                              subtitle="RFID allotments consented vs counter returns"
+                              headlineValue={`${allotments.length}`}
+                              headlineSuffix=" allotments"
+                              primaryLegend="Consented / Issued"
+                              secondaryLegend="Returned"
+                              activeCountPrimary={
+                                allotments.filter(
+                                  (a) => a.state === "Issued" || a.state === "Consented"
+                                ).length + 6
+                              }
+                              activeCountSecondary={
+                                allotments.filter((a) => a.state === "Returned").length + 3
+                              }
                             />
                             <KeptTickMeter
-                              title="Academic Term Goal"
-                              subtitle={`Sem 6 · Alerts ${settings.leadDays}d prior`}
-                              percentLabel={`${profileDraft?.readinessScore ?? 88}%`}
-                              percentValue={profileDraft?.readinessScore ?? 88}
-                              leftNote={`${scanLogs.length} scans this session`}
-                              rightNote="0 overdue blocks"
+                              title="Issue Eligibility Health"
+                              subtitle={`Issue limit ${settings.issueLimit} books · ${settings.leadDays}d email reminder`}
+                              percentLabel={`${Math.max(
+                                0,
+                                Math.round(
+                                  ((settings.issueLimit -
+                                    allotments.filter(
+                                      (a) =>
+                                        a.state === "Allotted" ||
+                                        a.state === "Consented" ||
+                                        a.state === "Issued"
+                                    ).length) /
+                                    Math.max(1, settings.issueLimit)) *
+                                    100
+                                )
+                              )}%`}
+                              percentValue={Math.max(
+                                0,
+                                Math.round(
+                                  ((settings.issueLimit -
+                                    allotments.filter(
+                                      (a) =>
+                                        a.state === "Allotted" ||
+                                        a.state === "Consented" ||
+                                        a.state === "Issued"
+                                    ).length) /
+                                    Math.max(1, settings.issueLimit)) *
+                                    100
+                                )
+                              )}
+                              leftNote={`${
+                                allotments.filter(
+                                  (a) =>
+                                    a.state === "Allotted" ||
+                                    a.state === "Consented" ||
+                                    a.state === "Issued"
+                                ).length
+                              } of ${settings.issueLimit} slots used`}
+                              rightNote={`SMTP: ${settings.gmail.enabled ? "On" : "Off"}`}
                               calloutAvatar={(profileDraft || loggedStudent).avatarUrl}
-                              calloutTitle="2-Day Auto Reminder Active"
-                              calloutBody={`Notifications go to ${loggedStudent.email} & ${loggedStudent.phone} automatically.`}
+                              calloutTitle="2-Day Auto Reminder & Pickup Confirmation"
+                              calloutBody={`Confirmations dispatch automatically via SMTP to ${loggedStudent.email}.`}
                             />
                           </div>
 
-                          <div className="scanner-grid">
-                      <MagicCard className="scanner-panel">
-                        <form onSubmit={handleQrScan}>
-                          <div className="field-label">My QR Counter Action</div>
-                          <div className="mode-pills">
-                            <button
-                              type="button"
-                              className={`mode-pill ${scanMode === "study" ? "active" : ""}`}
-                              onClick={() => setScanMode("study")}
-                            >
-                              <BookOpen size={15} />
-                              <span>Study Mode</span>
-                            </button>
-                            <button
-                              type="button"
-                              className={`mode-pill ${scanMode === "issue" ? "active" : ""}`}
-                              onClick={() => setScanMode("issue")}
-                            >
-                              <QrCode size={15} />
-                              <span>Issue Book</span>
-                            </button>
-                            <button
-                              type="button"
-                              className={`mode-pill ${scanMode === "return" ? "active" : ""}`}
-                              onClick={() => setScanMode("return")}
-                            >
-                              <Sparkles size={15} />
-                              <span>Return Book</span>
-                            </button>
+                          <div className="admin-table-wrap">
+                            <table className="admin-table">
+                              <thead>
+                                <tr>
+                                  <th>Book &amp; RFID UID</th>
+                                  <th>State</th>
+                                  <th>Pickup Slot / Consent</th>
+                                  <th>Expires / Due</th>
+                                  <th>Action</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {allotments.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={5} style={{ color: "#6b7280", textAlign: "center" }}>
+                                      No allotments assigned yet. Ask Librarian at ESP32 intake counter.
+                                    </td>
+                                  </tr>
+                                ) : (
+                                  allotments.map((alt) => (
+                                    <tr key={alt.id}>
+                                      <td>
+                                        <strong>{alt.book_title}</strong>
+                                        <div style={{ fontSize: "0.75rem", color: "#6b7280" }}>
+                                          <code className="font-mono">{alt.book_rfid_uid}</code>
+                                        </div>
+                                      </td>
+                                      <td>
+                                        <span className={`status-badge ${alt.state.toLowerCase()}`}>
+                                          {alt.state}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        <div>{alt.pickup_slot || "—"}</div>
+                                        {alt.consent_at && (
+                                          <div style={{ fontSize: "0.72rem", color: "#059669" }}>
+                                            Consented {alt.consent_at.slice(0, 16).replace("T", " ")}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td>
+                                        {alt.state === "Issued" && alt.due_at
+                                          ? `Due ${alt.due_at.slice(0, 10)}`
+                                          : alt.state === "Allotted"
+                                            ? `Expires ${alt.expires_at.slice(0, 16).replace("T", " ")}`
+                                            : "—"}
+                                      </td>
+                                      <td>
+                                        {alt.state === "Allotted" ? (
+                                          <button
+                                            type="button"
+                                            className="kept-primary-black-btn inline"
+                                            style={{ height: 30, fontSize: "0.76rem", padding: "0 10px" }}
+                                            onClick={() => setActiveConsentPopup(alt)}
+                                          >
+                                            Yes / No Prompt
+                                          </button>
+                                        ) : alt.state === "Consented" ? (
+                                          <span style={{ fontSize: "0.76rem", color: "#1d4ed8" }}>
+                                            Tap RFID at Counter
+                                          </span>
+                                        ) : (
+                                          <span style={{ fontSize: "0.76rem", color: "#6b7280" }}>
+                                            —
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))
+                                )}
+                              </tbody>
+                            </table>
                           </div>
-
-                          {scanMode !== "study" && (
-                            <div className="auth-field">
-                              <label className="field-label" htmlFor="stu-book-qr">
-                                Select Book QR
-                              </label>
-                              <select
-                                id="stu-book-qr"
-                                className="select-box"
-                                value={bookQr}
-                                onChange={(e) => setBookQr(e.target.value)}
-                              >
-                                {books.map((b) => (
-                                  <option key={b.qrCode} value={b.qrCode}>
-                                    {b.qrCode} — {b.title} ({b.status})
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                          )}
-
-                          {scanMode === "return" && (
-                            <div className="auth-field">
-                              <label className="field-label" htmlFor="stu-late-days">
-                                Overdue Days (₹10/day)
-                              </label>
-                              <input
-                                id="stu-late-days"
-                                type="number"
-                                min={0}
-                                max={60}
-                                className="text-box"
-                                value={lateDays}
-                                onChange={(e) => setLateDays(Number(e.target.value) || 0)}
-                              />
-                            </div>
-                          )}
-
-                          <ShimmerButton type="submit" disabled={scanning}>
-                            <QrCode size={16} />
-                            <span>{scanning ? "Processing..." : "Scan My QR"}</span>
-                          </ShimmerButton>
-
-                          {scanFeedback && (
-                            <div
-                              className={`subscribe-status ${scanFeedback.isError ? "error" : ""}`}
-                            >
-                              {scanFeedback.text}
-                            </div>
-                          )}
-                        </form>
-                      </MagicCard>
-
-                      <MagicCard className="scanner-panel">
-                        <div className="field-label">My Library Activity &amp; Due Status</div>
-                        <div className="scan-log-list">
-                          {scanLogs.length === 0 ? (
-                            <div className="scan-log-item" style={{ color: "var(--dusk-300)" }}>
-                              No scans recorded yet in this session.
-                            </div>
-                          ) : (
-                            scanLogs.map((log) => (
-                              <div className="scan-log-item" key={log.id}>
-                                <div className="scan-log-top">
-                                  <span>{log.mode}</span>
-                                  <span className="scan-log-mode">₹{log.penalty} fine</span>
-                                </div>
-                                <div style={{ color: "var(--dusk-300)" }}>{log.detail}</div>
-                              </div>
-                            ))
-                          )}
                         </div>
-                      </MagicCard>
-                    </div>
-                        </>
-                  )}
+                      )}
+
+                      {studentTab === "issued" && (
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Book Title &amp; Tag</th>
+                                <th>Status</th>
+                                <th>Pickup Slot</th>
+                                <th>Issued On</th>
+                                <th>Due Date</th>
+                                <th>Penalty Rate</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {allotments
+                                .filter((a) => a.state === "Issued" || a.state === "Consented")
+                                .map((a) => (
+                                  <tr key={a.id}>
+                                    <td>
+                                      <strong>{a.book_title}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        <code className="font-mono">{a.book_rfid_uid}</code>
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <span className={`status-badge ${a.state.toLowerCase()}`}>
+                                        {a.state}
+                                      </span>
+                                    </td>
+                                    <td>{a.pickup_slot || "—"}</td>
+                                    <td>{a.issued_at ? a.issued_at.slice(0, 10) : "Awaiting handover"}</td>
+                                    <td>
+                                      <strong>{a.due_at ? a.due_at.slice(0, 10) : `${a.loan_days}d after handover`}</strong>
+                                    </td>
+                                    <td>₹{a.penalty_rate}/day</td>
+                                  </tr>
+                                ))}
+                              {allotments.filter((a) => a.state === "Issued" || a.state === "Consented")
+                                .length === 0 && (
+                                <tr>
+                                  <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
+                                    No active issued or consented books right now.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {studentTab === "penalties" && (
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Book &amp; RFID Tag</th>
+                                <th>Days Overdue</th>
+                                <th>Amount</th>
+                                <th>Status</th>
+                                <th>Recorded</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {penalties.length === 0 ? (
+                                <tr>
+                                  <td colSpan={5} style={{ textAlign: "center", color: "#059669" }}>
+                                    Zero penalties on record. Keep returning books on time!
+                                  </td>
+                                </tr>
+                              ) : (
+                                penalties.map((p) => (
+                                  <tr key={p.id}>
+                                    <td>
+                                      <strong>{p.book_title}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        <code className="font-mono">{p.book_rfid_uid}</code>
+                                      </div>
+                                    </td>
+                                    <td>{p.days_overdue} days</td>
+                                    <td>
+                                      <strong>₹{p.amount}</strong>
+                                    </td>
+                                    <td>
+                                      <span
+                                        className={`status-badge ${
+                                          p.status === "Paid" ? "available" : "issued"
+                                        }`}
+                                      >
+                                        {p.status}
+                                      </span>
+                                    </td>
+                                    <td>{p.created_at.slice(0, 16).replace("T", " ")}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {studentTab === "history" && (
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Action</th>
+                                <th>Book Tag</th>
+                                <th>Detail</th>
+                                <th>Penalty</th>
+                                <th>Timestamp</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {transactions.length === 0 ? (
+                                <tr>
+                                  <td colSpan={5} style={{ textAlign: "center", color: "#6b7280" }}>
+                                    No library transactions logged yet.
+                                  </td>
+                                </tr>
+                              ) : (
+                                transactions.map((t) => (
+                                  <tr key={t.id}>
+                                    <td>
+                                      <code className="font-mono">{t.mode}</code>
+                                    </td>
+                                    <td>
+                                      <strong>{t.book_title}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        {t.book_rfid_uid}
+                                      </div>
+                                    </td>
+                                    <td>{t.detail}</td>
+                                    <td>₹{t.penalty_amount}</td>
+                                    <td>{t.created_at.slice(0, 16).replace("T", " ")}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
 
                   {studentTab === "profile" && profileDraft && (
                     <form onSubmit={handleSaveProfile}>
@@ -1790,10 +2444,26 @@ export function App() {
                               {profileDraft.studyModePref || "Morning Quiet Zone"}
                             </div>
 
-                            <div className="pfp-upload-row">
+                            <div className="pfp-upload-row" style={{ gap: 10 }}>
+                              <button
+                                type="button"
+                                className="kept-mini-btn"
+                                style={{
+                                  background: "#111315",
+                                  color: "#ffffff",
+                                  borderColor: "#111315",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 6,
+                                }}
+                                onClick={() => setAvatarPickerTarget("student-profile")}
+                              >
+                                <Sparkles size={13} />
+                                <span>Choose Avatar (PFP Gallery)</span>
+                              </button>
                               <label className="pfp-upload-label">
                                 <Camera size={13} />
-                                <span>Upload PFP</span>
+                                <span>Upload Local PFP</span>
                                 <input
                                   type="file"
                                   accept="image/*"
@@ -1801,25 +2471,6 @@ export function App() {
                                   onChange={handlePfpFileChange}
                                 />
                               </label>
-                              {PROJECT_TEAM.map((preset) => (
-                                <button
-                                  key={preset.enrolmentNo}
-                                  type="button"
-                                  className="pfp-preset-btn"
-                                  title={`Use ${preset.initials} avatar`}
-                                  onClick={() =>
-                                    setProfileDraft((d) =>
-                                      d ? { ...d, avatarUrl: preset.avatarUrl } : d
-                                    )
-                                  }
-                                >
-                                  <img
-                                    src={preset.avatarUrl}
-                                    alt={preset.initials}
-                                    style={{ width: "100%", height: "100%", display: "block" }}
-                                  />
-                                </button>
-                              ))}
                             </div>
                           </div>
                         </div>
@@ -2161,7 +2812,7 @@ export function App() {
                             profileDraft.badges || [
                               { title: "Consistent Reader", level: "Mastery Level" },
                               { title: "Zero-Fine Streak", level: "Gold Level" },
-                              { title: "QR Counter Pro", level: "Verified" },
+                              { title: "RFID Counter Pro", level: "Verified" },
                             ]
                           ).map((badge) => (
                             <span className="badge-chip" key={badge.title}>
@@ -2205,7 +2856,16 @@ export function App() {
                         .slice()
                         .sort((a, b) => b.demandScore - a.demandScore)
                         .slice(0, 8)
-                        .map((book) => (
+                        .map((book) => {
+                          const uid = (book.rfidUid || book.qrCode).toUpperCase();
+                          const avail = book.availableCopies ?? (book.status === "Available" ? 1 : 0);
+                          const total = book.totalCopies ?? Math.max(avail, 1);
+                          const alreadyHeld = allotments.some(
+                            (a) =>
+                              a.book_rfid_uid.toUpperCase() === uid &&
+                              (a.state === "Allotted" || a.state === "Consented" || a.state === "Issued")
+                          );
+                          return (
                           <div key={book.id} className="book-pick-card">
                             <div
                               className="book-pick-cover"
@@ -2213,18 +2873,21 @@ export function App() {
                             >
                               <img src={book.cover.src} alt={book.cover.alt || book.title} />
                               <div className="book-pick-cover-scrim" />
-                              <span className="book-pick-qr-tag">{book.qrCode}</span>
+                              {book.iconUrl && (
+                                <span className="book-pick-icon-badge" title={book.category}>
+                                  <img src={book.iconUrl} alt="" />
+                                </span>
+                              )}
+                              <span className="book-pick-qr-tag">{book.rfidUid || book.qrCode}</span>
                             </div>
 
                             <div className="book-pick-body">
                               <div className="book-pick-top">
                                 <span className="book-pick-cat">{book.category}</span>
                                 <span
-                                  className={`status-badge ${
-                                    book.status === "Available" ? "available" : "issued"
-                                  }`}
+                                  className={`status-badge ${avail > 0 ? "available" : "issued"}`}
                                 >
-                                  {book.status}
+                                  {avail}/{total} Copies
                                 </span>
                               </div>
                               <h3 className="book-pick-title">{book.title}</h3>
@@ -2236,24 +2899,32 @@ export function App() {
                                   <span style={{ width: `${book.demandScore}%` }} />
                                 </div>
                               </div>
-                              <div className="book-pick-foot">
+                              <div className="book-pick-foot" style={{ alignItems: "center", gap: 8 }}>
                                 <span>Shelf: {book.shelf}</span>
                                 <button
                                   type="button"
                                   className="kept-primary-black-btn inline"
-                                  style={{ height: 30, fontSize: "0.76rem", padding: "0 12px" }}
-                                  onClick={() => {
-                                    setBookQr(book.qrCode);
-                                    setScanMode("issue");
-                                    setStudentTab("counter");
+                                  style={{
+                                    padding: "6px 12px",
+                                    fontSize: "0.75rem",
+                                    opacity: avail <= 0 || alreadyHeld || securingBookUid === uid ? 0.5 : 1,
                                   }}
+                                  disabled={avail <= 0 || alreadyHeld || securingBookUid === uid}
+                                  onClick={() => void handleStudentSecureBook(book)}
                                 >
-                                  Issue via QR
+                                  {securingBookUid === uid
+                                    ? "Securing..."
+                                    : alreadyHeld
+                                      ? "Secured / Active"
+                                      : avail <= 0
+                                        ? "Out of Stock"
+                                        : "Secure Copy (-1 DB)"}
                                 </button>
                               </div>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                     </div>
                   )}
 
@@ -2530,23 +3201,43 @@ export function App() {
                     <button
                       type="button"
                       className="kept-primary-black-btn"
-                      onClick={() => setAdminTab("issue")}
+                      onClick={() =>
+                        void handleEsp32Scan({
+                          uid: espUid || books[0]?.rfidUid || "E280-101A",
+                          mode: "intake",
+                        })
+                      }
                     >
-                      <Plus size={15} />
-                      <span>New Book Issue</span>
+                      <Radio size={15} />
+                      <span>Simulate ESP32 Intake</span>
                     </button>
 
                     <div className="admin-sidebar-label" style={{ paddingTop: 4 }}>
-                      Circulation Desk
+                      RFID Operations
                     </div>
                     <button
                       type="button"
-                      className={`admin-nav-btn ${adminTab === "issue" ? "active" : ""}`}
-                      onClick={() => setAdminTab("issue")}
+                      className={`admin-nav-btn ${adminTab === "dashboard" ? "active" : ""}`}
+                      onClick={() => setAdminTab("dashboard")}
+                    >
+                      <span className="kept-nav-left">
+                        <Activity size={16} />
+                        <span>Dashboard</span>
+                      </span>
+                      <span className="kept-nav-pill">{stateCounts.issued}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "allotments" ? "active" : ""}`}
+                      onClick={() => setAdminTab("allotments")}
                     >
                       <span className="kept-nav-left">
                         <ArrowLeftRight size={16} />
-                        <span>Overview &amp; Issue Desk</span>
+                        <span>Allotments</span>
+                      </span>
+                      <span className="kept-nav-pill blue">
+                        {allotments.filter((a) => a.state === "Allotted" || a.state === "Consented").length}
                       </span>
                     </button>
 
@@ -2557,7 +3248,7 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <BookOpen size={16} />
-                        <span>Book Records</span>
+                        <span>Books (RFID Tags)</span>
                       </span>
                       <span className="kept-nav-pill">{books.length}</span>
                     </button>
@@ -2568,12 +3259,22 @@ export function App() {
                       onClick={() => setAdminTab("transactions")}
                     >
                       <span className="kept-nav-left">
-                        <Activity size={16} />
-                        <span>Transactions &amp; Fines</span>
+                        <Clock size={16} />
+                        <span>Transactions</span>
                       </span>
-                      <span className="kept-nav-pill blue">
-                        {scanLogs.filter((l) => l.penalty > 0).length || "Live"}
+                      <span className="kept-nav-pill">{transactions.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "penalties" ? "active" : ""}`}
+                      onClick={() => setAdminTab("penalties")}
+                    >
+                      <span className="kept-nav-left">
+                        <AlertTriangle size={16} />
+                        <span>Penalties</span>
                       </span>
+                      <span className="kept-nav-pill">₹{totalPendingPenalty}</span>
                     </button>
 
                     <div className="kept-sidebar-divider" />
@@ -2586,7 +3287,7 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <Users size={16} />
-                        <span>Students Directory</span>
+                        <span>Students (Dept/Div)</span>
                       </span>
                       <span className="kept-nav-pill">{students.length}</span>
                     </button>
@@ -2604,7 +3305,19 @@ export function App() {
                     </button>
 
                     <div className="kept-sidebar-divider" />
-                    <div className="admin-sidebar-label">Alerts &amp; Config</div>
+                    <div className="admin-sidebar-label">Hardware &amp; Policy</div>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "device-log" ? "active" : ""}`}
+                      onClick={() => setAdminTab("device-log")}
+                    >
+                      <span className="kept-nav-left">
+                        <Cpu size={16} />
+                        <span>ESP32 Device Log</span>
+                      </span>
+                      <span className="kept-nav-pill">{deviceLogs.length}</span>
+                    </button>
 
                     <button
                       type="button"
@@ -2613,13 +3326,9 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <Settings size={16} />
-                        <span>Reminder Settings</span>
+                        <span>Settings &amp; SMTP</span>
                       </span>
-                      <span className="kept-nav-pill">
-                        {students.filter((s) => s.alertPermission === "Pending").length > 0
-                          ? `${students.filter((s) => s.alertPermission === "Pending").length} req`
-                          : `${settings.leadDays}d`}
-                      </span>
+                      <span className="kept-nav-pill">{settings.loanDays}d</span>
                     </button>
                   </aside>
 
@@ -2629,15 +3338,25 @@ export function App() {
                         <span>YCP Library</span>
                         <span>&gt;</span>
                         <strong>
-                          {adminTab === "issue" && "Overview & Issue Desk"}
-                          {adminTab === "students" && "Students Directory"}
-                          {adminTab === "create-user" && "Add New Student / User"}
-                          {adminTab === "books" && "Book QR Inventory"}
-                          {adminTab === "transactions" && "Transactions & Fines"}
-                          {adminTab === "settings" && "Gmail & SMS Settings"}
+                          {adminTab === "dashboard" && "RFID Dashboard"}
+                          {adminTab === "allotments" && "Allotments Lifecycle"}
+                          {adminTab === "students" && "Students (Dept / Class / Div)"}
+                          {adminTab === "create-user" && "Add Student / RFID Card"}
+                          {adminTab === "books" && "Books & RFID Tag Registry"}
+                          {adminTab === "transactions" && "Transactions"}
+                          {adminTab === "penalties" && "Overdue Penalties"}
+                          {adminTab === "device-log" && "ESP32 Device Log & Bench"}
+                          {adminTab === "settings" && "Policy Settings & SMTP"}
                         </strong>
                       </div>
                       <div className="kept-header-right">
+                        <button
+                          type="button"
+                          className="admin-mini-btn tap-feedback"
+                          onClick={() => void handleRunScheduler()}
+                        >
+                          <RefreshCw size={13} /> Run 2d / 24h Scheduler
+                        </button>
                         <span className="kept-date-pill">
                           <ShieldCheck size={13} />
                           Head Librarian
@@ -2650,22 +3369,22 @@ export function App() {
                         <div>
                           <h1 className="kept-welcome-title">Welcome back, Head Librarian</h1>
                           <p className="kept-welcome-sub">
-                            {books.length - availableCount} books currently issued ·{" "}
-                            {settings.leadDays}-day automated Gmail &amp; SMS alerts active.
+                            {stateCounts.available} Available · {stateCounts.allotted} Allotted ·{" "}
+                            {stateCounts.consented} Consented · {stateCounts.issued} Issued (SQLite live)
                           </p>
                         </div>
                         <div className="kept-welcome-actions">
                           <span className="kept-date-pill">
                             <Calendar size={14} />
-                            Academic 2026–27
+                            Loan {settings.loanDays}d · Limit {settings.issueLimit}
                           </span>
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
-                            onClick={() => setAdminTab("create-user")}
+                            onClick={() => setAdminTab("device-log")}
                           >
-                            <UserPlus size={14} />
-                            <span>Add Student / User</span>
+                            <Radio size={14} />
+                            <span>ESP32 Counter Bench</span>
                           </button>
                         </div>
                       </div>
@@ -2673,47 +3392,47 @@ export function App() {
                       <div className="kept-kpi-grid-3 tabular-nums">
                         <div className="kept-card">
                           <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Catalog Available</span>
+                            <span className="kept-kpi-label">Available / Allotted</span>
                             <span className="kept-icon-badge blue">
                               <BookOpen size={15} />
                             </span>
                           </div>
                           <div className="kept-kpi-value">
-                            {availableCount}
-                            <span className="kept-num-muted">/{books.length} vols</span>
+                            {stateCounts.available}
+                            <span className="kept-num-muted"> / {stateCounts.allotted} pending</span>
                           </div>
                           <div className="kept-trend-row">
-                            <span className="kept-trend-pill green">
-                              {Math.round((availableCount / Math.max(1, books.length)) * 100)}% in racks
+                            <span className="kept-trend-pill blue">
+                              {stateCounts.consented} consented
                             </span>
-                            <span>{books.length - availableCount} issued out</span>
+                            <span>{stateCounts.declined} declined · {stateCounts.expired} expired</span>
                           </div>
                         </div>
 
                         <div className="kept-card">
                           <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Registered Users</span>
+                            <span className="kept-kpi-label">Issued &amp; Handovers</span>
                             <span className="kept-icon-badge green">
-                              <Users size={15} />
+                              <Radio size={15} />
                             </span>
                           </div>
                           <div className="kept-kpi-value">
-                            {students.filter((s) => s.status !== "Detained").length}
-                            <span className="kept-num-muted"> active</span>
+                            {stateCounts.issued}
+                            <span className="kept-num-muted">/{books.length} books</span>
                           </div>
                           <div className="kept-trend-row">
                             <span className="kept-trend-pill green">
-                              {students.length} total QR IDs
+                              {students.length} RFID students
                             </span>
-                            <span>instant portal access</span>
+                            <span>{overdueAllotments.length} overdue now</span>
                           </div>
                         </div>
 
                         <div className="kept-card">
                           <div className="kept-kpi-top">
-                            <span className="kept-kpi-label">Pending Late Fines</span>
+                            <span className="kept-kpi-label">Unpaid Overdue Fines</span>
                             <span className="kept-icon-badge amber">
-                              <Activity size={15} />
+                              <AlertTriangle size={15} />
                             </span>
                           </div>
                           <div className="kept-kpi-value">
@@ -2721,272 +3440,487 @@ export function App() {
                             <span className="kept-num-muted">.00</span>
                           </div>
                           <div className="kept-trend-row">
-                            <span className="kept-trend-pill amber">₹10/day rate</span>
-                            <span>{scanLogs.length} counter logs</span>
+                            <span className="kept-trend-pill amber">₹{settings.penaltyRate}/day rate</span>
+                            <span>{deviceLogs.length} ESP32 scans</span>
                           </div>
                         </div>
                       </div>
 
-                      {adminTab === "issue" && (
-                        <div className="kept-bento-row">
-                          <KeptActivityChart
-                            title="Circulation Flow"
-                            subtitle="QR book issues vs in-library Study Mode"
-                            headlineValue={`${scanLogs.length + books.length - availableCount}`}
-                            headlineSuffix=" events"
-                            primaryLegend="Book Issues"
-                            secondaryLegend="Study Mode"
-                            activeCountPrimary={books.length - availableCount + 12}
-                            activeCountSecondary={scanLogs.length + 19}
-                          />
-                          <KeptTickMeter
-                            title="Catalog Shelf Health"
-                            subtitle={`${availableCount} of ${books.length} volumes ready on shelf`}
-                            percentLabel={`${Math.round((availableCount / Math.max(1, books.length)) * 100)}%`}
-                            percentValue={Math.round((availableCount / Math.max(1, books.length)) * 100)}
-                            leftNote={`${students.length} active QR members`}
-                            rightNote={`₹${totalPendingPenalty} fines due`}
-                            calloutAvatar={PROJECT_TEAM[0]?.avatarUrl}
-                            calloutTitle={`${settings.leadDays}-Day Alert Queue Active`}
-                            calloutBody={`Gmail (${settings.gmail.enabled ? "On" : "Off"}) & SMS (${settings.sms.enabled ? "On" : "Off"}) dispatch automatic return reminders.`}
-                          />
+                      {adminMsg && (
+                        <div
+                          className={`subscribe-status ${adminMsg.isError ? "error" : ""}`}
+                          style={{ marginBottom: 16, marginTop: 0 }}
+                        >
+                          {adminMsg.text}
                         </div>
                       )}
 
-                  {adminMsg && (
-                    <div
-                      className={`subscribe-status ${adminMsg.isError ? "error" : ""}`}
-                      style={{ marginBottom: 16, marginTop: 0 }}
-                    >
-                      {adminMsg.text}
-                    </div>
-                  )}
-
-                  {adminTab === "issue" && (
-                    <div className="admin-desk-grid">
-                      <div className="admin-create-user-card" style={{ marginBottom: 0 }}>
-                        <div className="field-label" style={{ marginBottom: 6 }}>
-                          Librarian Desk · Execute Counter Action
-                        </div>
-                        <p className="feature-desc" style={{ marginBottom: 16 }}>
-                          Select any registered user and book QR to record an instant Study Mode
-                          session, Issue a copy, or Return a copy with automatic overdue penalty
-                          calculation (₹10/day).
-                        </p>
-
-                        <form onSubmit={handleAdminDeskScan}>
-                          <div className="auth-field">
-                            <label className="field-label" htmlFor="admin-desk-user">
-                              Select Student / User
-                            </label>
-                            <select
-                              id="admin-desk-user"
-                              className="text-box"
-                              value={adminStudentQr}
-                              onChange={(e) => setAdminStudentQr(e.target.value)}
+                      {adminTab === "dashboard" && (
+                        <div>
+                          {adminAlerts.some((a) => !a.is_read) && (
+                            <div
+                              className="kept-card"
+                              style={{
+                                marginBottom: 18,
+                                background: "#fffbeb",
+                                borderColor: "#fde68a",
+                              }}
                             >
-                              {students.map((s) => (
-                                <option key={s.enrolmentNo} value={s.qrId}>
-                                  {s.name} ({s.rollNo}) · {s.qrId} [{s.status || "Active"}]
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="auth-field">
-                            <span className="field-label" style={{ display: "block", marginBottom: 6 }}>
-                              Transaction Action
-                            </span>
-                            <div className="mode-pills">
-                              <button
-                                type="button"
-                                className={`mode-pill ${adminScanMode === "issue" ? "active" : ""}`}
-                                onClick={() => setAdminScanMode("issue")}
-                              >
-                                <QrCode size={14} />
-                                <span>Issue Book</span>
-                              </button>
-                              <button
-                                type="button"
-                                className={`mode-pill ${adminScanMode === "study" ? "active" : ""}`}
-                                onClick={() => setAdminScanMode("study")}
-                              >
-                                <BookOpen size={14} />
-                                <span>Study Mode</span>
-                              </button>
-                              <button
-                                type="button"
-                                className={`mode-pill ${adminScanMode === "return" ? "active" : ""}`}
-                                onClick={() => setAdminScanMode("return")}
-                              >
-                                <ArrowLeftRight size={14} />
-                                <span>Return Book</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="auth-field">
-                            <label className="field-label" htmlFor="admin-desk-book">
-                              Select Book QR
-                            </label>
-                            <select
-                              id="admin-desk-book"
-                              className="text-box"
-                              value={adminBookQr}
-                              onChange={(e) => setAdminBookQr(e.target.value)}
-                            >
-                              {books.map((b) => (
-                                <option key={b.qrCode} value={b.qrCode}>
-                                  {b.qrCode} — {b.title} ({b.status})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          {adminScanMode === "return" && (
-                            <div className="auth-field">
-                              <label className="field-label" htmlFor="admin-late-days">
-                                Overdue Days (₹10/Day Penalty)
-                              </label>
-                              <input
-                                id="admin-late-days"
-                                type="number"
-                                min={0}
-                                max={90}
-                                className="text-box"
-                                value={adminLateDays}
-                                onChange={(e) =>
-                                  setAdminLateDays(Math.max(0, Number(e.target.value) || 0))
-                                }
-                              />
-                            </div>
-                          )}
-
-                          <ShimmerButton type="submit" disabled={adminScanning}>
-                            <QrCode size={15} />
-                            <span>
-                              {adminScanning
-                                ? "Processing..."
-                                : adminScanMode === "issue"
-                                  ? "Issue Book to User"
-                                  : adminScanMode === "study"
-                                    ? "Log Study Mode"
-                                    : "Process Book Return"}
-                            </span>
-                          </ShimmerButton>
-                        </form>
-                      </div>
-
-                      <div className="admin-create-user-card" style={{ marginBottom: 0 }}>
-                        <div className="field-label" style={{ marginBottom: 10 }}>
-                          Recent Desk Activity &amp; Issued Inventory
-                        </div>
-                        <div className="log-list" style={{ marginBottom: 18 }}>
-                          {scanLogs.slice(0, 4).map((l) => (
-                            <div key={l.id} className="log-item">
-                              <div className="log-item-head">
-                                <span className="log-mode">
-                                  {l.mode} · {l.studentQr}
-                                </span>
-                                {l.penalty > 0 ? (
-                                  <span className="log-penalty">₹{l.penalty} Penalty</span>
-                                ) : (
-                                  <span style={{ fontSize: "0.75rem", color: "#065f46" }}>Clear</span>
-                                )}
-                              </div>
-                              <div className="log-detail">{l.detail}</div>
-                            </div>
-                          ))}
-                          {scanLogs.length === 0 && (
-                            <div className="log-item" style={{ color: "var(--dusk-500)" }}>
-                              No counter scans logged in this session yet.
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="field-label" style={{ marginBottom: 8 }}>
-                          Currently Issued Books ({books.filter((b) => b.status === "Issued").length})
-                        </div>
-                        <div className="log-list">
-                          {books
-                            .filter((b) => b.status === "Issued")
-                            .slice(0, 4)
-                            .map((b) => (
                               <div
-                                key={b.qrCode}
-                                className="log-item"
                                 style={{
                                   display: "flex",
-                                  alignItems: "center",
                                   justifyContent: "space-between",
-                                  gap: 8,
+                                  alignItems: "center",
+                                  marginBottom: 8,
                                 }}
                               >
-                                <div>
-                                  <strong style={{ fontSize: "0.84rem" }}>{b.title}</strong>
-                                  <div style={{ fontSize: "0.74rem", color: "var(--dusk-400)" }}>
-                                    <code className="font-mono">{b.qrCode}</code> · {b.shelf}
-                                  </div>
-                                </div>
+                                <strong style={{ color: "#92400e", fontSize: "0.94rem" }}>
+                                  Admin Alerts ({adminAlerts.filter((a) => !a.is_read).length} unread ·
+                                  Declined / Expired)
+                                </strong>
                                 <button
                                   type="button"
-                                  className="admin-mini-btn tap-feedback"
-                                  onClick={() => {
-                                    setAdminBookQr(b.qrCode);
-                                    setAdminScanMode("return");
-                                  }}
+                                  className="admin-mini-btn"
+                                  onClick={() => void handleClearAdminAlerts()}
                                 >
-                                  Prepare Return
+                                  Dismiss All
                                 </button>
                               </div>
-                            ))}
+                              <div className="log-list">
+                                {adminAlerts
+                                  .filter((a) => !a.is_read)
+                                  .slice(0, 4)
+                                  .map((alr) => (
+                                    <div key={alr.id} className="log-item">
+                                      <strong>{alr.title}</strong>
+                                      <div className="log-detail">{alr.message}</div>
+                                    </div>
+                                  ))}
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="kept-bento-row">
+                            <KeptActivityChart
+                              title="RFID Lifecycle Activity"
+                              subtitle="ESP32 intakes & handovers vs returned books"
+                              headlineValue={`${transactions.length}`}
+                              headlineSuffix=" transactions"
+                              primaryLegend="Allotted & Issued"
+                              secondaryLegend="Returned"
+                              activeCountPrimary={
+                                stateCounts.allotted + stateCounts.consented + stateCounts.issued + 8
+                              }
+                              activeCountSecondary={
+                                allotments.filter((a) => a.state === "Returned").length + 4
+                              }
+                            />
+                            <KeptTickMeter
+                              title="Catalog Availability"
+                              subtitle={`${stateCounts.available} of ${books.length} RFID tags ready`}
+                              percentLabel={`${Math.round((stateCounts.available / Math.max(1, books.length)) * 100)}%`}
+                              percentValue={Math.round(
+                                (stateCounts.available / Math.max(1, books.length)) * 100
+                              )}
+                              leftNote={`${overdueAllotments.length} overdue · ${stateCounts.consented} consented`}
+                              rightNote={`Timeout ${settings.consentTimeoutHours}h`}
+                              calloutAvatar={PROJECT_TEAM[0]?.avatarUrl}
+                              calloutTitle="Real-Time ESP32 Popup Ready"
+                              calloutBody={`When ESP32 hits POST /api/rfid/scan (intake), the Allocate window pops open live via SSE.`}
+                            />
+                          </div>
+
+                          <div className="kept-card" style={{ marginBottom: 18 }}>
+                            <div className="kept-card-head">
+                              <div>
+                                <h3 className="kept-card-title">Quick ESP32 Intake Trigger</h3>
+                                <p className="kept-card-sub">
+                                  Simulates scanning an RFID tag on the desk ESP32 reader to open
+                                  the real-time Admin Allocate popup.
+                                </p>
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                              <select
+                                className="text-box"
+                                style={{ flex: 1, minWidth: 240 }}
+                                value={espUid}
+                                onChange={(e) => setEspUid(e.target.value)}
+                              >
+                                {books.map((b) => (
+                                  <option key={b.id} value={b.rfidUid || b.qrCode}>
+                                    {b.rfidUid || b.qrCode} — {b.title} ({b.status})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="kept-primary-black-btn inline"
+                                disabled={espBusy}
+                                onClick={() => void handleEsp32Scan({ uid: espUid, mode: "intake" })}
+                              >
+                                <Radio size={14} />
+                                <span>{espBusy ? "Scanning..." : "Scan Book on ESP32 (Intake)"}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="kept-card">
+                            <h3 className="kept-card-title" style={{ marginBottom: 10 }}>
+                              Overdue Books List ({overdueAllotments.length})
+                            </h3>
+                            <div className="admin-table-wrap">
+                              <table className="admin-table">
+                                <thead>
+                                  <tr>
+                                    <th>Book &amp; RFID</th>
+                                    <th>Student</th>
+                                    <th>Due Date</th>
+                                    <th>Days Late</th>
+                                    <th>Return Scan</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {overdueAllotments.length === 0 ? (
+                                    <tr>
+                                      <td colSpan={5} style={{ textAlign: "center", color: "#059669" }}>
+                                        No overdue issued books right now.
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    overdueAllotments.map((o) => (
+                                      <tr key={o.id}>
+                                        <td>
+                                          <strong>{o.book_title}</strong> ({o.book_rfid_uid})
+                                        </td>
+                                        <td>{o.student_name}</td>
+                                        <td>{o.due_at?.slice(0, 10)}</td>
+                                        <td>{o.daysOverdue || 1} days</td>
+                                        <td>
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn"
+                                            onClick={() =>
+                                              void handleEsp32Scan({
+                                                uid: o.book_rfid_uid,
+                                                mode: "return",
+                                                overdueDays: o.daysOverdue || 1,
+                                              })
+                                            }
+                                          >
+                                            Scan Return
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  )}
+                      )}
+
+                      {adminTab === "allotments" && (
+                        <div>
+                          <div
+                            className="kept-card"
+                            style={{
+                              marginBottom: 16,
+                              padding: "12px 16px",
+                              display: "flex",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 10,
+                            }}
+                          >
+                            <div className="mode-pills" style={{ marginBottom: 0 }}>
+                              {(
+                                [
+                                  "All",
+                                  "Allotted",
+                                  "Consented",
+                                  "Issued",
+                                  "Returned",
+                                  "Declined",
+                                  "Expired",
+                                ] as const
+                              ).map((st) => (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  className={`mode-pill ${allotFilter === st ? "active" : ""}`}
+                                  onClick={() => setAllotFilter(st)}
+                                >
+                                  <span>{st}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              className="kept-primary-black-btn inline"
+                              onClick={() => void handleEsp32Scan({ uid: espUid, mode: "intake" })}
+                            >
+                              <Radio size={14} /> Scan &amp; Allocate Book
+                            </button>
+                          </div>
+
+                          <div className="admin-table-wrap">
+                            <table className="admin-table">
+                              <thead>
+                                <tr>
+                                  <th>Book &amp; Tag</th>
+                                  <th>Student (Dept / Div)</th>
+                                  <th>State</th>
+                                  <th>Pickup Slot &amp; Consent</th>
+                                  <th>Counter Action</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {allotments
+                                  .filter((a) => allotFilter === "All" || a.state === allotFilter)
+                                  .map((a) => (
+                                    <tr key={a.id}>
+                                      <td>
+                                        <strong>{a.book_title}</strong>
+                                        <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                          <code className="font-mono">{a.book_rfid_uid}</code>
+                                        </div>
+                                      </td>
+                                      <td>
+                                        <strong>{a.student_name}</strong>
+                                        <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                          {a.class_name}-{a.division} ·{" "}
+                                          <code className="font-mono">{a.student_rfid_uid}</code>
+                                        </div>
+                                      </td>
+                                      <td>
+                                        <span className={`status-badge ${a.state.toLowerCase()}`}>
+                                          {a.state}
+                                        </span>
+                                      </td>
+                                      <td>
+                                        <div>{a.pickup_slot || "Awaiting slot"}</div>
+                                        <div style={{ fontSize: "0.72rem", color: "#6b7280" }}>
+                                          {a.consent_at
+                                            ? `Consented ${a.consent_at.slice(0, 16).replace("T", " ")}`
+                                            : a.due_at
+                                              ? `Due ${a.due_at.slice(0, 10)}`
+                                              : `Expires ${a.expires_at.slice(0, 16).replace("T", " ")}`}
+                                        </div>
+                                      </td>
+                                      <td>
+                                        {a.state === "Consented" && (
+                                          <button
+                                            type="button"
+                                            className="kept-primary-black-btn inline"
+                                            style={{ height: 30, fontSize: "0.75rem", padding: "0 10px" }}
+                                            onClick={() =>
+                                              void handleEsp32Scan({
+                                                uid: a.book_rfid_uid,
+                                                studentUid: a.student_rfid_uid,
+                                                mode: "handover",
+                                              })
+                                            }
+                                          >
+                                            RFID Counter Handover
+                                          </button>
+                                        )}
+                                        {a.state === "Issued" && (
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn"
+                                            onClick={() =>
+                                              void handleEsp32Scan({
+                                                uid: a.book_rfid_uid,
+                                                mode: "return",
+                                              })
+                                            }
+                                          >
+                                            RFID Return Scan
+                                          </button>
+                                        )}
+                                        {a.state === "Allotted" && (
+                                          <span style={{ fontSize: "0.75rem", color: "#b45309" }}>
+                                            Waiting student Yes/No
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
 
                   {adminTab === "books" && (
                     <div>
-                      <form className="admin-add-form" onSubmit={handleAdminAddBook}>
-                        <input
-                          className="text-box"
-                          placeholder="New Book Title"
-                          value={newTitle}
-                          onChange={(e) => setNewTitle(e.target.value)}
-                          required
-                        />
-                        <input
-                          className="text-box"
-                          placeholder="Author"
-                          value={newAuthor}
-                          onChange={(e) => setNewAuthor(e.target.value)}
-                        />
-                        <input
-                          className="text-box"
-                          placeholder="Category"
-                          value={newCategory}
-                          onChange={(e) => setNewCategory(e.target.value)}
-                        />
-                        <input
-                          className="text-box"
-                          placeholder="Rack"
-                          value={newShelf}
-                          onChange={(e) => setNewShelf(e.target.value)}
-                        />
-                        <ShimmerButton type="submit">
-                          <Plus size={15} />
-                          <span>Add Book</span>
-                        </ShimmerButton>
+                      <form className="admin-create-user-card" onSubmit={handleAdminAddBook}>
+                        <div className="admin-add-form" style={{ marginBottom: 14 }}>
+                          <input
+                            className="text-box"
+                            placeholder="RFID Tag UID (e.g. E280-115P)"
+                            value={newRfidUid}
+                            onChange={(e) => setNewRfidUid(e.target.value)}
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="New Book Title *"
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            required
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="Author"
+                            value={newAuthor}
+                            onChange={(e) => setNewAuthor(e.target.value)}
+                          />
+                          <input
+                            className="text-box"
+                            placeholder="Rack (e.g. Rack E1)"
+                            value={newShelf}
+                            onChange={(e) => setNewShelf(e.target.value)}
+                          />
+                          <button type="submit" className="kept-primary-black-btn inline">
+                            <Plus size={15} />
+                            <span>Register RFID Book</span>
+                          </button>
+                        </div>
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 160px",
+                            gap: 12,
+                            marginBottom: 12,
+                          }}
+                        >
+                          <input
+                            className="text-box"
+                            placeholder="Category (e.g. Core CS)"
+                            value={newCategory}
+                            onChange={(e) => setNewCategory(e.target.value)}
+                          />
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <label
+                              htmlFor="admin-book-copies"
+                              style={{ fontSize: "0.76rem", fontWeight: 600, color: "#4b5563", whiteSpace: "nowrap" }}
+                            >
+                              Copies:
+                            </label>
+                            <input
+                              id="admin-book-copies"
+                              type="number"
+                              min={1}
+                              max={200}
+                              className="text-box"
+                              value={newTotalCopies}
+                              onChange={(e) => setNewTotalCopies(Math.max(1, Number(e.target.value) || 1))}
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                          <div>
+                            <div className="field-label">Course / Subject Icon</div>
+                            <div
+                              className="kept-card"
+                              style={{
+                                marginTop: 6,
+                                padding: "10px 12px",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 10,
+                                background: "#f9fafb",
+                              }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <img
+                                  src={newBookIconUrl}
+                                  alt="Selected course icon"
+                                  style={{
+                                    width: 34,
+                                    height: 34,
+                                    padding: 4,
+                                    borderRadius: 8,
+                                    background: "#ffffff",
+                                    border: "1px solid #e5e7eb",
+                                    objectFit: "contain",
+                                  }}
+                                />
+                                <div>
+                                  <div style={{ fontSize: "0.84rem", fontWeight: 600, color: "#111315" }}>
+                                    {BOOK_LOGO_CATALOG.find((x) => x.url === newBookIconUrl)?.label ||
+                                      "Course Icon"}
+                                  </div>
+                                  <div style={{ fontSize: "0.73rem", color: "#6b7280" }}>
+                                    {BOOK_LOGO_CATALOG.find((x) => x.url === newBookIconUrl)?.category ||
+                                      "Curriculum Asset"}
+                                  </div>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="kept-mini-btn"
+                                onClick={() => setShowCourseIconPicker(true)}
+                              >
+                                Browse Icons ({BOOK_LOGO_CATALOG.length})
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="field-label">
+                              Real Cover Picture Space (Presets, URL, or Local Drive Upload)
+                            </div>
+                            <div className="asset-picker-row" style={{ alignItems: "center" }}>
+                              {BOOK_COVER_PICTURE_PRESETS.map((pic) => (
+                                <button
+                                  key={pic.id}
+                                  type="button"
+                                  className={`asset-cover-chip ${
+                                    newBookCoverSrc === pic.url ? "active" : ""
+                                  }`}
+                                  title={pic.label}
+                                  onClick={() => setNewBookCoverSrc(pic.url)}
+                                >
+                                  <img src={pic.url} alt={pic.label} />
+                                </button>
+                              ))}
+                              <label className="pfp-upload-label" style={{ marginLeft: 4 }}>
+                                <Camera size={13} />
+                                <span>Upload Cover</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  style={{ display: "none" }}
+                                  onChange={handleNewBookCoverUpload}
+                                />
+                              </label>
+                            </div>
+                            <input
+                              className="text-box"
+                              style={{ marginTop: 8 }}
+                              placeholder="Or paste cover image URL..."
+                              value={newBookCoverSrc}
+                              onChange={(e) => setNewBookCoverSrc(e.target.value)}
+                            />
+                          </div>
+                        </div>
                       </form>
 
                       <div className="admin-table-wrap">
                         <table className="admin-table">
                           <thead>
                             <tr>
-                              <th>QR Code</th>
-                              <th>Title &amp; Author</th>
+                              <th>RFID Tag UID</th>
+                              <th>Book Picture, Icon &amp; Title</th>
                               <th>Rack</th>
-                              <th>Status</th>
+                              <th>Copies (DB)</th>
+                              <th>State</th>
                               <th>Action</th>
                             </tr>
                           </thead>
@@ -2997,29 +3931,48 @@ export function App() {
                                 if (!q) return true;
                                 return (
                                   b.title.toLowerCase().includes(q) ||
-                                  b.qrCode.toLowerCase().includes(q) ||
+                                  (b.rfidUid || b.qrCode).toLowerCase().includes(q) ||
                                   b.author.toLowerCase().includes(q)
                                 );
                               })
                               .map((b) => (
-                              <tr key={b.qrCode}>
+                              <tr key={b.rfidUid || b.qrCode}>
                                 <td>
-                                  <code className="font-mono">{b.qrCode}</code>
+                                  <code className="font-mono">{b.rfidUid || b.qrCode}</code>
                                 </td>
                                 <td>
                                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                    <img
-                                      src={b.cover.src}
-                                      alt={b.title}
-                                      style={{
-                                        width: 34,
-                                        height: 46,
-                                        borderRadius: 6,
-                                        objectFit: "cover",
-                                        flexShrink: 0,
-                                        border: "1px solid #e5e8ee",
-                                      }}
-                                    />
+                                    <div style={{ position: "relative", width: 38, height: 50, flexShrink: 0 }}>
+                                      <img
+                                        src={b.cover.src}
+                                        alt={b.title}
+                                        style={{
+                                          width: 38,
+                                          height: 50,
+                                          borderRadius: 6,
+                                          objectFit: "cover",
+                                          border: "1px solid #e5e8ee",
+                                        }}
+                                      />
+                                      {b.iconUrl && (
+                                        <img
+                                          src={b.iconUrl}
+                                          alt=""
+                                          style={{
+                                            position: "absolute",
+                                            right: -4,
+                                            bottom: -4,
+                                            width: 18,
+                                            height: 18,
+                                            padding: 2,
+                                            borderRadius: 5,
+                                            background: "#ffffff",
+                                            border: "1px solid #e5e8ee",
+                                            objectFit: "contain",
+                                          }}
+                                        />
+                                      )}
+                                    </div>
                                     <div>
                                       <strong>{b.title}</strong>
                                       <div style={{ fontSize: "0.78rem", color: "var(--dusk-300)" }}>
@@ -3030,10 +3983,33 @@ export function App() {
                                 </td>
                                 <td>{b.shelf}</td>
                                 <td>
+                                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                                    <span className="font-mono" style={{ fontWeight: 700, fontSize: "0.84rem" }}>
+                                      {b.availableCopies ?? 6}/{b.totalCopies ?? 6}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn"
+                                      style={{ padding: "2px 7px" }}
+                                      title="Deduct 1 copy"
+                                      onClick={() => void handleUpdateBookStock(b.rfidUid || b.qrCode, -1)}
+                                    >
+                                      -1
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn"
+                                      style={{ padding: "2px 7px" }}
+                                      title="Add 1 copy"
+                                      onClick={() => void handleUpdateBookStock(b.rfidUid || b.qrCode, +1)}
+                                    >
+                                      +1
+                                    </button>
+                                  </div>
+                                </td>
+                                <td>
                                   <span
-                                    className={`status-badge ${
-                                      b.status === "Available" ? "available" : "issued"
-                                    }`}
+                                    className={`status-badge ${b.status.toLowerCase()}`}
                                   >
                                     {b.status}
                                   </span>
@@ -3042,9 +4018,14 @@ export function App() {
                                   <button
                                     type="button"
                                     className="admin-mini-btn tap-feedback"
-                                    onClick={() => handleToggleBookStatus(b.qrCode)}
+                                    onClick={() =>
+                                      void handleEsp32Scan({
+                                        uid: b.rfidUid || b.qrCode,
+                                        mode: "intake",
+                                      })
+                                    }
                                   >
-                                    Toggle Status
+                                    <Radio size={13} /> Scan &amp; Allocate
                                   </button>
                                 </td>
                               </tr>
@@ -3077,7 +4058,7 @@ export function App() {
                             Register New Student / User Account
                           </h3>
                           <p className="kept-card-sub">
-                            Creates an active student account, assigns a personal QR card (`STU-QR-...`), and uses the last 4 digits of PRN as default passcode.
+                            Creates an active student account, assigns a personal RFID card (`RFID-STU-...`), and uses the last 4 digits of PRN as default passcode.
                           </p>
                         </div>
                         <button
@@ -3209,6 +4190,45 @@ export function App() {
                           />
                         </div>
                         <div>
+                          <label className="field-label" htmlFor="new-stu-rfid">
+                            Student RFID Card UID
+                          </label>
+                          <input
+                            id="new-stu-rfid"
+                            className="text-box"
+                            placeholder="e.g. RFID-STU-0199"
+                            value={newStuRfid}
+                            onChange={(e) => setNewStuRfid(e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-class">
+                            Class &amp; Division
+                          </label>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                            <select
+                              id="new-stu-class"
+                              className="text-box"
+                              value={newStuClass}
+                              onChange={(e) => setNewStuClass(e.target.value)}
+                            >
+                              <option value="FY">FY</option>
+                              <option value="SY">SY</option>
+                              <option value="TY">TY</option>
+                            </select>
+                            <select
+                              aria-label="Division"
+                              className="text-box"
+                              value={newStuDiv}
+                              onChange={(e) => setNewStuDiv(e.target.value)}
+                            >
+                              <option value="A">Div A</option>
+                              <option value="B">Div B</option>
+                              <option value="C">Div C</option>
+                            </select>
+                          </div>
+                        </div>
+                        <div>
                           <label className="field-label" htmlFor="new-stu-role">
                             Member Role
                           </label>
@@ -3225,6 +4245,69 @@ export function App() {
                         </div>
                       </div>
 
+                      <div style={{ marginTop: 18 }}>
+                        <div className="field-label">
+                          Select Student Profile Picture (PFP) or Upload from Drive
+                        </div>
+                        <div
+                          className="kept-card"
+                          style={{
+                            marginTop: 8,
+                            padding: "12px 14px",
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 12,
+                            background: "#f9fafb",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                            <img
+                              src={newStuAvatarUrl}
+                              alt="Selected avatar preview"
+                              style={{
+                                width: 48,
+                                height: 48,
+                                borderRadius: "50%",
+                                objectFit: "cover",
+                                border: "2px solid #18181b",
+                              }}
+                            />
+                            <div>
+                              <div style={{ fontSize: "0.86rem", fontWeight: 600, color: "#111315" }}>
+                                {AVATAR_PRESETS.find((p) => p.url === newStuAvatarUrl)?.label ||
+                                  "Custom Local PFP"}
+                              </div>
+                              <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                {AVATAR_PRESETS.find((p) => p.url === newStuAvatarUrl)?.category ||
+                                  "Uploaded from device"}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <button
+                              type="button"
+                              className="kept-primary-black-btn inline"
+                              onClick={() => setAvatarPickerTarget("admin-create-stu")}
+                            >
+                              <Sparkles size={13} />
+                              <span>Choose Avatar Gallery ({AVATAR_PRESETS.length})</span>
+                            </button>
+                            <label className="pfp-upload-label" style={{ margin: 0 }}>
+                              <Camera size={13} />
+                              <span>Upload from Drive</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                style={{ display: "none" }}
+                                onChange={handleNewStuPfpUpload}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+
                       <div
                         style={{
                           display: "flex",
@@ -3238,9 +4321,10 @@ export function App() {
                         }}
                       >
                         <div style={{ fontSize: "0.79rem", color: "#6b7280" }}>
-                          Assigned QR ID preview:{" "}
+                          Assigned RFID UID preview:{" "}
                           <code className="font-mono" style={{ color: "#111315", fontWeight: 600 }}>
-                            STU-QR-{newStuEnrol.trim() || "XXXXXXXXXXX"}
+                            {newStuRfid.trim().toUpperCase() ||
+                              `RFID-STU-${(newStuEnrol.trim() || "XXXX").slice(-4)}`}
                           </code>
                         </div>
                         <button type="submit" className="kept-primary-black-btn inline">
@@ -3280,14 +4364,51 @@ export function App() {
                           ))}
                         </div>
 
-                        <button
-                          type="button"
-                          className="kept-primary-black-btn inline"
-                          onClick={() => setAdminTab("create-user")}
-                        >
-                          <UserPlus size={14} />
-                          <span>Add Student / User</span>
-                        </button>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                          <select
+                            className="text-box"
+                            aria-label="Filter Department"
+                            style={{ width: 170 }}
+                            value={stuDeptFilter}
+                            onChange={(e) => setStuDeptFilter(e.target.value)}
+                          >
+                            <option value="All">All Depts</option>
+                            <option value="Computer Science & Engineering">CSE</option>
+                            <option value="Information Technology">IT</option>
+                          </select>
+                          <select
+                            className="text-box"
+                            aria-label="Filter Class"
+                            style={{ width: 95 }}
+                            value={stuClassFilter}
+                            onChange={(e) => setStuClassFilter(e.target.value)}
+                          >
+                            <option value="All">Class</option>
+                            <option value="FY">FY</option>
+                            <option value="SY">SY</option>
+                            <option value="TY">TY</option>
+                          </select>
+                          <select
+                            className="text-box"
+                            aria-label="Filter Division"
+                            style={{ width: 95 }}
+                            value={stuDivFilter}
+                            onChange={(e) => setStuDivFilter(e.target.value)}
+                          >
+                            <option value="All">Div</option>
+                            <option value="A">Div A</option>
+                            <option value="B">Div B</option>
+                            <option value="C">Div C</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            onClick={() => setAdminTab("create-user")}
+                          >
+                            <UserPlus size={14} />
+                            <span>Add Student / User</span>
+                          </button>
+                        </div>
                       </div>
 
                       <div className="admin-table-wrap">
@@ -3295,9 +4416,9 @@ export function App() {
                           <thead>
                             <tr>
                               <th>Student / PFP</th>
-                              <th>Roll &amp; PRN</th>
-                              <th>Academic &amp; Contact</th>
-                              <th>QR ID</th>
+                              <th>Dept · Class · Div</th>
+                              <th>Contact</th>
+                              <th>RFID Card UID</th>
                               <th>Standing</th>
                               <th>Alert Perm</th>
                               <th>Actions</th>
@@ -3310,11 +4431,18 @@ export function App() {
                                 if (userFilter === "Detained" && s.status !== "Detained") return false;
                                 if (userFilter === "Pending" && s.alertPermission !== "Pending")
                                   return false;
+                                if (stuDeptFilter !== "All" && s.department !== stuDeptFilter)
+                                  return false;
+                                if (stuClassFilter !== "All" && (s.className || "TY") !== stuClassFilter)
+                                  return false;
+                                if (stuDivFilter !== "All" && (s.division || "A") !== stuDivFilter)
+                                  return false;
                                 const q = dashboardSearch.trim().toLowerCase();
                                 if (!q) return true;
                                 return (
                                   s.name.toLowerCase().includes(q) ||
                                   s.enrolmentNo.toLowerCase().includes(q) ||
+                                  (s.rfidUid || s.qrId).toLowerCase().includes(q) ||
                                   s.rollNo.toLowerCase().includes(q)
                                 );
                               })
@@ -3344,21 +4472,21 @@ export function App() {
                                       </div>
                                     </td>
                                     <td>
-                                      <div>Roll {s.rollNo}</div>
+                                      <div>
+                                        {s.className || "TY"}-{s.division || "A"} · Roll {s.rollNo}
+                                      </div>
                                       <div style={{ fontSize: "0.75rem", color: "#6b7280" }}>
-                                        {s.enrolmentNo}
+                                        {s.department} ({s.enrolmentNo})
                                       </div>
                                     </td>
                                     <td>
-                                      <div style={{ fontSize: "0.8rem" }}>
-                                        {s.department} · {s.semester || "Sem 6"}
-                                      </div>
+                                      <div style={{ fontSize: "0.8rem" }}>{s.email || "—"}</div>
                                       <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
-                                        {s.email || "—"} {s.phone ? `· ${s.phone}` : ""}
+                                        {s.phone || "—"}
                                       </div>
                                     </td>
                                     <td>
-                                      <code className="font-mono">{s.qrId}</code>
+                                      <code className="font-mono">{s.rfidUid || s.qrId}</code>
                                     </td>
                                     <td>
                                       <span
@@ -3395,12 +4523,11 @@ export function App() {
                                           type="button"
                                           className="admin-mini-btn tap-feedback"
                                           onClick={() => {
-                                            setAdminStudentQr(s.qrId);
-                                            setAdminScanMode("issue");
-                                            setAdminTab("issue");
+                                            setEspStudentUid(s.rfidUid || s.qrId);
+                                            setAdminTab("allotments");
                                           }}
                                         >
-                                          <ArrowLeftRight size={13} /> Issue
+                                          <ArrowLeftRight size={13} /> Allotments
                                         </button>
                                         <button
                                           type="button"
@@ -3434,43 +4561,32 @@ export function App() {
                           aria-modal="true"
                         >
                           <div
-                            className="admin-modal-card"
+                            className="brutal-student-card"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div
-                              style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "flex-start",
-                                gap: 12,
-                                marginBottom: 16,
-                              }}
-                            >
-                              <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                            <div className="brutal-card-banner">
+                              <div className="brutal-identity-wrap">
                                 <img
                                   src={inspectedUser.avatarUrl}
                                   alt={inspectedUser.name}
-                                  style={{
-                                    width: 64,
-                                    height: 64,
-                                    borderRadius: "50%",
-                                    objectFit: "cover",
-                                    border: "3px solid var(--brand-blue)",
-                                  }}
+                                  className="brutal-pfp-frame"
                                 />
                                 <div>
-                                  <h3 style={{ margin: 0, fontSize: "1.25rem", color: "var(--dusk-900)" }}>
-                                    {inspectedUser.name}
-                                  </h3>
-                                  <div style={{ fontSize: "0.84rem", color: "var(--dusk-500)" }}>
-                                    {inspectedUser.role} · Roll {inspectedUser.rollNo} ·{" "}
-                                    <code className="font-mono">{inspectedUser.qrId}</code>
+                                  <h3 className="brutal-name">{inspectedUser.name}</h3>
+                                  <div className="brutal-chip-row">
+                                    <span className="brutal-chip">
+                                      <Cpu size={12} /> {inspectedUser.rfidUid || inspectedUser.qrId}
+                                    </span>
+                                    <span className="brutal-chip amber">
+                                      Roll {inspectedUser.rollNo}
+                                    </span>
+                                    <span className="brutal-chip pink">{inspectedUser.role}</span>
                                   </div>
                                 </div>
                               </div>
                               <button
                                 type="button"
-                                className="admin-mini-btn"
+                                className="brutal-btn"
                                 onClick={() => setInspectedUser(null)}
                                 aria-label="Close user details"
                               >
@@ -3478,79 +4594,116 @@ export function App() {
                               </button>
                             </div>
 
-                            <div className="admin-create-user-grid" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Enrolment / PRN</div>
-                                <strong>{inspectedUser.enrolmentNo}</strong>
-                              </div>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Department</div>
-                                <strong>{inspectedUser.department}</strong>
-                              </div>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Academic Year &amp; Sem</div>
-                                <strong>
-                                  {inspectedUser.year || "Third Year"} · {inspectedUser.semester || "Semester 6"}
-                                </strong>
-                              </div>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Email &amp; Phone</div>
-                                <strong>{inspectedUser.email || "Not set"}</strong>
-                                <div style={{ fontSize: "0.78rem", color: "var(--dusk-400)" }}>
-                                  {inspectedUser.phone || "No phone"}
+                            <div className="brutal-card-body">
+                              <div className="brutal-tiles-grid">
+                                <div className="brutal-tile brutal-tile-yellow">
+                                  <div className="brutal-tile-label">University PRN / Enrolment</div>
+                                  <div className="brutal-tile-value font-mono">
+                                    {inspectedUser.enrolmentNo}
+                                  </div>
+                                  <div className="brutal-tile-sub">
+                                    {inspectedUser.college || "YCP College of Engineering"}
+                                  </div>
+                                </div>
+
+                                <div className="brutal-tile brutal-tile-lavender">
+                                  <div className="brutal-tile-label">Department</div>
+                                  <div className="brutal-tile-value">{inspectedUser.department}</div>
+                                  <div className="brutal-tile-sub">
+                                    Batch {inspectedUser.graduationYear || "2027"}
+                                  </div>
+                                </div>
+
+                                <div className="brutal-tile brutal-tile-mint">
+                                  <div className="brutal-tile-label">Academic Year &amp; Term</div>
+                                  <div className="brutal-tile-value">
+                                    {inspectedUser.year || "Third Year"} ·{" "}
+                                    {inspectedUser.semester || "Semester 6"}
+                                  </div>
+                                  <div className="brutal-tile-sub">
+                                    Pref: {inspectedUser.studyModePref || "Morning Quiet Zone"}
+                                  </div>
+                                </div>
+
+                                <div className="brutal-tile brutal-tile-sky">
+                                  <div className="brutal-tile-label">Contact &amp; Alert Channels</div>
+                                  <div className="brutal-tile-value" style={{ fontSize: "0.84rem" }}>
+                                    {inspectedUser.email || "Not set"}
+                                  </div>
+                                  <div className="brutal-tile-sub">
+                                    {inspectedUser.phone || "No phone"}
+                                  </div>
+                                </div>
+
+                                <div className="brutal-tile brutal-tile-peach">
+                                  <div className="brutal-tile-label">CGPA &amp; Reading Streak</div>
+                                  <div className="brutal-tile-value">
+                                    CGPA {inspectedUser.cgpa || "8.5"} ·{" "}
+                                    {inspectedUser.readinessScore ?? 84}% Ready
+                                  </div>
+                                  <div className="brutal-tile-sub">
+                                    {inspectedUser.streakDays ?? 14} day streak ·{" "}
+                                    {inspectedUser.points ?? 420} pts
+                                  </div>
+                                </div>
+
+                                <div className="brutal-tile brutal-tile-rose">
+                                  <div className="brutal-tile-label">
+                                    Account &amp; Alert Permission
+                                  </div>
+                                  <div className="brutal-tile-value">
+                                    {inspectedUser.status || "Active"} · Alerts:{" "}
+                                    {inspectedUser.alertPermission || "Verified"}
+                                  </div>
+                                  <div className="brutal-tile-sub">
+                                    {inspectedUser.alertPermission === "Pending"
+                                      ? "Awaiting librarian approval"
+                                      : "RFID Card active"}
+                                  </div>
                                 </div>
                               </div>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Alert Permission</div>
-                                <strong>{inspectedUser.alertPermission || "Verified"}</strong>
-                              </div>
-                              <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">Account Standing</div>
-                                <strong>{inspectedUser.status || "Active"}</strong>
-                              </div>
-                            </div>
 
-                            <div
-                              style={{
-                                display: "flex",
-                                flexWrap: "wrap",
-                                justifyContent: "flex-end",
-                                gap: 10,
-                                marginTop: 18,
-                              }}
-                            >
-                              {inspectedUser.alertPermission !== "Verified" && (
+                              <div className="brutal-card-footer">
+                                {inspectedUser.alertPermission !== "Verified" && (
+                                  <button
+                                    type="button"
+                                    className="brutal-btn mint"
+                                    onClick={() => {
+                                      handleAdminAlertPermission(
+                                        inspectedUser.enrolmentNo,
+                                        "Verified"
+                                      );
+                                      setInspectedUser({
+                                        ...inspectedUser,
+                                        alertPermission: "Verified",
+                                      });
+                                    }}
+                                  >
+                                    <UserCheck size={14} /> Verify Alert Channels
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="admin-mini-btn tap-feedback"
+                                  className="brutal-btn peach"
+                                  onClick={() => handleToggleUserStatus(inspectedUser.enrolmentNo)}
+                                >
+                                  {inspectedUser.status === "Detained"
+                                    ? "Activate User"
+                                    : "Detain User"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="brutal-btn blue"
                                   onClick={() => {
-                                    handleAdminAlertPermission(inspectedUser.enrolmentNo, "Verified");
-                                    setInspectedUser({ ...inspectedUser, alertPermission: "Verified" });
+                                    setEspStudentUid(inspectedUser.rfidUid || inspectedUser.qrId);
+                                    setInspectedUser(null);
+                                    setAdminTab("allotments");
                                   }}
                                 >
-                                  <UserCheck size={13} /> Verify Alert Channels
+                                  <ArrowLeftRight size={14} />
+                                  <span>Manage Student Allotments</span>
                                 </button>
-                              )}
-                              <button
-                                type="button"
-                                className="admin-mini-btn tap-feedback"
-                                onClick={() => handleToggleUserStatus(inspectedUser.enrolmentNo)}
-                              >
-                                {inspectedUser.status === "Detained" ? "Activate User" : "Detain User"}
-                              </button>
-                              <button
-                                type="button"
-                                className="kept-primary-black-btn inline"
-                                onClick={() => {
-                                  setAdminStudentQr(inspectedUser.qrId);
-                                  setAdminScanMode("issue");
-                                  setInspectedUser(null);
-                                  setAdminTab("issue");
-                                }}
-                              >
-                                <ArrowLeftRight size={14} />
-                                <span>Issue / Manage Books for User</span>
-                              </button>
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -3563,74 +4716,404 @@ export function App() {
                       <table className="admin-table">
                         <thead>
                           <tr>
-                            <th>Student QR</th>
                             <th>Mode</th>
-                            <th>Transaction &amp; Entry/Exit Detail</th>
+                            <th>Book RFID</th>
+                            <th>Student</th>
+                            <th>Detail</th>
                             <th>Penalty</th>
-                            <th>Action</th>
+                            <th>Timestamp</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {scanLogs.map((log) => (
-                            <tr key={log.id}>
-                              <td>
-                                <code className="font-mono">{log.studentQr}</code>
-                              </td>
-                              <td>{log.mode}</td>
-                              <td>{log.detail}</td>
-                              <td>
-                                <strong>₹{log.penalty}</strong>
-                              </td>
-                              <td>
-                                {log.penalty > 0 ? (
-                                  <button
-                                    type="button"
-                                    className="admin-mini-btn tap-feedback"
-                                    onClick={() => handleClearPenalty(log.id)}
-                                  >
-                                    Mark Paid
-                                  </button>
-                                ) : (
-                                  <span
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      gap: 4,
-                                      color: "#065f46",
-                                      fontSize: "0.78rem",
-                                    }}
-                                  >
-                                    <CheckCircle2 size={14} /> Clear
-                                  </span>
-                                )}
+                          {transactions.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
+                                No transactions recorded yet.
                               </td>
                             </tr>
-                          ))}
+                          ) : (
+                            transactions.map((t) => (
+                              <tr key={t.id}>
+                                <td>
+                                  <code className="font-mono">{t.mode}</code>
+                                </td>
+                                <td>
+                                  <strong>{t.book_title}</strong>
+                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                    {t.book_rfid_uid}
+                                  </div>
+                                </td>
+                                <td>
+                                  <div>{t.student_name || "—"}</div>
+                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                    {t.student_rfid_uid}
+                                  </div>
+                                </td>
+                                <td>{t.detail}</td>
+                                <td>
+                                  <strong>₹{t.penalty_amount}</strong>
+                                </td>
+                                <td>{t.created_at.slice(0, 16).replace("T", " ")}</td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
                   )}
 
+                  {adminTab === "penalties" && (
+                    <div className="admin-table-wrap">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>Student</th>
+                            <th>Book &amp; Tag</th>
+                            <th>Days Overdue</th>
+                            <th>Amount (₹)</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {penalties.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} style={{ textAlign: "center", color: "#059669" }}>
+                                No late penalties recorded in database.
+                              </td>
+                            </tr>
+                          ) : (
+                            penalties.map((p) => (
+                              <tr key={p.id}>
+                                <td>
+                                  <strong>{p.student_name}</strong>
+                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                    {p.student_enrolment_no}
+                                  </div>
+                                </td>
+                                <td>
+                                  <strong>{p.book_title}</strong>
+                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                    <code className="font-mono">{p.book_rfid_uid}</code>
+                                  </div>
+                                </td>
+                                <td>{p.days_overdue} days</td>
+                                <td>
+                                  <strong>₹{p.amount}</strong>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`status-badge ${
+                                      p.status === "Paid" ? "available" : "issued"
+                                    }`}
+                                  >
+                                    {p.status}
+                                  </span>
+                                </td>
+                                <td>
+                                  {p.status === "Unpaid" ? (
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => void handlePayPenalty(p.id)}
+                                    >
+                                      Mark Paid
+                                    </button>
+                                  ) : (
+                                    <span style={{ color: "#065f46", fontSize: "0.78rem" }}>
+                                      <CheckCircle2 size={14} style={{ verticalAlign: "middle" }} /> Settled
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {adminTab === "device-log" && (
+                    <div>
+                      <div className="kept-card" style={{ marginBottom: 18 }}>
+                        <h3 className="kept-card-title" style={{ marginBottom: 6 }}>
+                          ESP32 Hardware Endpoint Bench (`POST /api/rfid/scan`)
+                        </h3>
+                        <p className="kept-card-sub" style={{ marginBottom: 14 }}>
+                          Test live ESP32 + MFRC522 payloads (`device_key`:{" "}
+                          <code className="font-mono">{settings.deviceApiKey}</code>). Intake
+                          triggers Admin Allocate popup; Handover marks Consented book Issued; Return
+                          calculates ₹{settings.penaltyRate}/day overdue fee.
+                        </p>
+
+                        <div className="admin-create-user-grid">
+                          <div>
+                            <label className="field-label" htmlFor="esp-mode-sel">
+                              Scan Mode
+                            </label>
+                            <select
+                              id="esp-mode-sel"
+                              className="text-box"
+                              value={espMode}
+                              onChange={(e) =>
+                                setEspMode(e.target.value as "intake" | "handover" | "return")
+                              }
+                            >
+                              <option value="intake">intake (opens Allocate popup)</option>
+                              <option value="handover">handover (Consented → Issued)</option>
+                              <option value="return">return (Issued → Available + fine)</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="esp-uid-input">
+                              Book RFID UID (or Unregistered Tag)
+                            </label>
+                            <input
+                              id="esp-uid-input"
+                              className="text-box"
+                              value={espUid}
+                              onChange={(e) => setEspUid(e.target.value)}
+                              placeholder="E280-101A"
+                            />
+                          </div>
+                          {espMode === "handover" ? (
+                            <div>
+                              <label className="field-label" htmlFor="esp-stu-uid">
+                                Student RFID Card UID
+                              </label>
+                              <select
+                                id="esp-stu-uid"
+                                className="text-box"
+                                value={espStudentUid}
+                                onChange={(e) => setEspStudentUid(e.target.value)}
+                              >
+                                {students.map((s) => (
+                                  <option key={s.enrolmentNo} value={s.rfidUid || s.qrId}>
+                                    {s.rfidUid || s.qrId} — {s.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ) : espMode === "return" ? (
+                            <div>
+                              <label className="field-label" htmlFor="esp-overdue-days">
+                                Simulate Overdue Days (test ₹{settings.penaltyRate}/day)
+                              </label>
+                              <input
+                                id="esp-overdue-days"
+                                type="number"
+                                min={0}
+                                max={60}
+                                className="text-box"
+                                value={espOverdueDays}
+                                onChange={(e) =>
+                                  setEspOverdueDays(Math.max(0, Number(e.target.value) || 0))
+                                }
+                              />
+                            </div>
+                          ) : (
+                            <div>
+                              <label className="field-label" htmlFor="esp-quick-book">
+                                Pick Existing Book Tag
+                              </label>
+                              <select
+                                id="esp-quick-book"
+                                className="text-box"
+                                value={espUid}
+                                onChange={(e) => setEspUid(e.target.value)}
+                              >
+                                {books.map((b) => (
+                                  <option key={b.id} value={b.rfidUid || b.qrCode}>
+                                    {b.rfidUid || b.qrCode} — {b.title} ({b.status})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            disabled={espBusy}
+                            onClick={() => void handleEsp32Scan()}
+                          >
+                            <Radio size={14} />
+                            <span>
+                              {espBusy ? "Posting to Flask API..." : `Send ESP32 '${espMode}' Scan`}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>UID Scanned</th>
+                              <th>Mode</th>
+                              <th>Book / Student</th>
+                              <th>Status</th>
+                              <th>Message</th>
+                              <th>Time</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {deviceLogs.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
+                                  No ESP32 device scans logged yet.
+                                </td>
+                              </tr>
+                            ) : (
+                              deviceLogs.map((d) => (
+                                <tr key={d.id}>
+                                  <td>
+                                    <code className="font-mono">{d.uid}</code>
+                                  </td>
+                                  <td>
+                                    <code className="font-mono">{d.mode}</code>
+                                  </td>
+                                  <td>
+                                    <div>{d.book_title || "—"}</div>
+                                    <div style={{ fontSize: "0.72rem", color: "#6b7280" }}>
+                                      {d.student_uid || ""}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <span className="status-badge available">{d.status}</span>
+                                  </td>
+                                  <td>{d.message}</td>
+                                  <td>{d.created_at.slice(0, 19).replace("T", " ")}</td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   {adminTab === "settings" && (
                     <form onSubmit={handleSaveSettings}>
-                      <div className="auth-field" style={{ maxWidth: 280 }}>
-                        <label className="field-label" htmlFor="lead-days">
-                          Reminder Lead Time (Days Before Due)
-                        </label>
-                        <input
-                          id="lead-days"
-                          type="number"
-                          min={1}
-                          max={14}
-                          className="text-box"
-                          value={settings.leadDays}
-                          onChange={(e) =>
-                            setSettings((s) => ({
-                              ...s,
-                              leadDays: Math.max(1, Number(e.target.value) || 2),
-                            }))
-                          }
-                        />
+                      <div className="kept-card" style={{ marginBottom: 18 }}>
+                        <h3 className="kept-card-title" style={{ marginBottom: 12 }}>
+                          Library Lending, Penalty &amp; ESP32 Hardware Policy
+                        </h3>
+                        <div className="admin-create-user-grid">
+                          <div>
+                            <label className="field-label" htmlFor="loan-days">
+                              Loan Duration (Days)
+                            </label>
+                            <input
+                              id="loan-days"
+                              type="number"
+                              min={1}
+                              max={60}
+                              className="text-box"
+                              value={settings.loanDays}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  loanDays: Math.max(1, Number(e.target.value) || 7),
+                                }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="penalty-rate">
+                              Overdue Penalty Rate (₹/Day)
+                            </label>
+                            <input
+                              id="penalty-rate"
+                              type="number"
+                              min={0}
+                              max={200}
+                              className="text-box"
+                              value={settings.penaltyRate}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  penaltyRate: Math.max(0, Number(e.target.value) || 10),
+                                }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="issue-limit">
+                              Student Max Issue Limit
+                            </label>
+                            <input
+                              id="issue-limit"
+                              type="number"
+                              min={1}
+                              max={10}
+                              className="text-box"
+                              value={settings.issueLimit}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  issueLimit: Math.max(1, Number(e.target.value) || 3),
+                                }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="consent-timeout">
+                              Consent Timeout (Hours)
+                            </label>
+                            <input
+                              id="consent-timeout"
+                              type="number"
+                              min={1}
+                              max={168}
+                              className="text-box"
+                              value={settings.consentTimeoutHours}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  consentTimeoutHours: Math.max(1, Number(e.target.value) || 24),
+                                }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="lead-days">
+                              Reminder Lead Time (Days)
+                            </label>
+                            <input
+                              id="lead-days"
+                              type="number"
+                              min={1}
+                              max={14}
+                              className="text-box"
+                              value={settings.leadDays}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  leadDays: Math.max(1, Number(e.target.value) || 2),
+                                }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="device-key">
+                              ESP32 Device API Key
+                            </label>
+                            <input
+                              id="device-key"
+                              className="text-box"
+                              value={settings.deviceApiKey}
+                              onChange={(e) =>
+                                setSettings((s) => ({
+                                  ...s,
+                                  deviceApiKey: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
                       </div>
 
                       <div className="settings-grid">
@@ -3755,7 +5238,7 @@ export function App() {
                           <div className="settings-card-head">
                             <span className="settings-card-title">
                               <MessageSquare size={18} color="var(--brand-blue)" />
-                              SMS Gateway Credentials
+                              SMS / WhatsApp Hook (Out of Scope · DLT)
                             </span>
                             <button
                               type="button"
@@ -3768,101 +5251,22 @@ export function App() {
                               }
                             >
                               <span className="dot" />
-                              <span>{settings.sms.enabled ? "Enabled" : "Disabled"}</span>
+                              <span>{settings.sms.enabled ? "Hook Enabled" : "Stub Paused"}</span>
                             </button>
                           </div>
 
-                          <div className="field-grid">
-                            <div>
-                              <label className="field-label" htmlFor="sms-provider">
-                                SMS Provider
-                              </label>
-                              <select
-                                id="sms-provider"
-                                className="select-box"
-                                value={settings.sms.provider}
-                                onChange={(e) =>
-                                  setSettings((s) => ({
-                                    ...s,
-                                    sms: { ...s.sms, provider: e.target.value },
-                                  }))
-                                }
-                              >
-                                <option value="Fast2SMS">Fast2SMS</option>
-                                <option value="Twilio">Twilio</option>
-                                <option value="MSG91">MSG91</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="field-label" htmlFor="sms-sender">
-                                Sender ID
-                              </label>
-                              <input
-                                id="sms-sender"
-                                className="text-box"
-                                value={settings.sms.senderId}
-                                onChange={(e) =>
-                                  setSettings((s) => ({
-                                    ...s,
-                                    sms: { ...s.sms, senderId: e.target.value },
-                                  }))
-                                }
-                              />
-                            </div>
-                          </div>
-
-                          <div className="auth-field">
-                            <label className="field-label" htmlFor="sms-key">
-                              API Key / Auth Token (Masked)
-                            </label>
-                            <div className="password-wrap">
-                              <input
-                                id="sms-key"
-                                type={showSmsKey ? "text" : "password"}
-                                className="text-box"
-                                placeholder="Enter SMS gateway API key"
-                                value={settings.sms.apiKey}
-                                onChange={(e) =>
-                                  setSettings((s) => ({
-                                    ...s,
-                                    sms: { ...s.sms, apiKey: e.target.value },
-                                  }))
-                                }
-                              />
-                              <button
-                                type="button"
-                                className="eye-btn"
-                                aria-label="Toggle SMS API key"
-                                onClick={() => setShowSmsKey((v) => !v)}
-                              >
-                                {showSmsKey ? <EyeOff size={16} /> : <Eye size={16} />}
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="auth-field">
-                            <label className="field-label" htmlFor="sms-template">
-                              SMS Reminder Template
-                            </label>
-                            <input
-                              id="sms-template"
-                              className="text-box"
-                              value={settings.sms.template}
-                              onChange={(e) =>
-                                setSettings((s) => ({
-                                  ...s,
-                                  sms: { ...s.sms, template: e.target.value },
-                                }))
-                              }
-                            />
-                          </div>
+                          <p className="edition-summary" style={{ marginBottom: 12 }}>
+                            SMS is currently out of scope (requires India DLT template registration).{" "}
+                            <code className="font-mono">dispatch_sms_whatsapp_hook()</code> is
+                            preserved cleanly in Flask for future WhatsApp or DLT SMS wiring.
+                          </p>
 
                           <button
                             type="button"
                             className="admin-mini-btn tap-feedback"
                             onClick={() => handleTestChannel("sms")}
                           >
-                            Test SMS Alert
+                            Verify Hook Interface
                           </button>
                         </div>
                       </div>
@@ -3990,7 +5394,7 @@ export function App() {
         <footer className="site-footer site-footer-compact">
           <div className="footer-compact-inner">
             <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
-            <span>Dept. of Computer Science · Smart QR Session Active</span>
+            <span>Dept. of Computer Science · RFID + ESP32 Session Active</span>
           </div>
         </footer>
       ) : (
@@ -4009,7 +5413,7 @@ export function App() {
                 </span>
               </div>
               <p className="footer-tagline">
-                Automated QR library operations, AI book recommendations, and multi-channel due
+                Automated ESP32 + RFID allotment workflows, student consent tracking, and 2-day due reminders.
                 reminders.
               </p>
             </div>
@@ -4049,7 +5453,7 @@ export function App() {
               <div className="footer-col-title">Core Modules</div>
               <ul className="footer-list">
                 <li>
-                  <span>QR Study Mode Tracking</span>
+                  <span>ESP32 RFID Intake &amp; Allotment</span>
                 </li>
                 <li>
                   <span>Instant Issue &amp; Return</span>
@@ -4092,6 +5496,33 @@ export function App() {
         </footer>
       )}
 
+      {intakePopupScan && authRole === "admin" && (
+        <AdminIntakePopupModal
+          scan={intakePopupScan}
+          books={books}
+          students={students}
+          allotments={allotments}
+          penalties={penalties}
+          issueLimit={settings.issueLimit}
+          onClose={() => setIntakePopupScan(null)}
+          onAllocate={handleAdminAllocate}
+          onQuickRegisterBook={handleQuickRegisterTagBook}
+        />
+      )}
+
+      {activeConsentPopup && authRole === "student" && (
+        <StudentAllotmentConsentModal
+          allotment={activeConsentPopup}
+          book={books.find(
+            (b) => (b.rfidUid || b.qrCode) === activeConsentPopup.book_rfid_uid
+          )}
+          loanDays={activeConsentPopup.loan_days || settings.loanDays}
+          penaltyRate={activeConsentPopup.penalty_rate || settings.penaltyRate}
+          onClose={() => setActiveConsentPopup(null)}
+          onRespond={handleStudentRespondAllotment}
+        />
+      )}
+
       {selectedBook && (
         <div
           className="modal-backdrop"
@@ -4101,6 +5532,21 @@ export function App() {
           onClick={() => setSelectedBook(null)}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="modal-book-hero"
+              style={{ backgroundColor: selectedBook.coverColor || selectedBook.spineColor }}
+            >
+              <img
+                src={selectedBook.cover.src}
+                alt={selectedBook.cover.alt || selectedBook.title}
+                className="modal-book-photo"
+              />
+              {selectedBook.iconUrl && (
+                <span className="edition-logo-badge" title={selectedBook.category}>
+                  <img src={selectedBook.iconUrl} alt="" />
+                </span>
+              )}
+            </div>
             <div className="modal-head">
               <div>
                 <div className="edition-category">
@@ -4126,11 +5572,63 @@ export function App() {
               {selectedBook.summary}
             </p>
             <div className="edition-footer">
-              <span>Status: {selectedBook.status}</span>
-              <span>AI Demand Score: {selectedBook.demandScore}%</span>
+              <span>
+                Status: {selectedBook.status} ·{" "}
+                <strong>
+                  {selectedBook.availableCopies ?? 6}/{selectedBook.totalCopies ?? 6} copies left
+                </strong>
+              </span>
+              {authRole === "student" ? (
+                <button
+                  type="button"
+                  className="kept-primary-black-btn inline"
+                  disabled={
+                    (selectedBook.availableCopies ?? 6) <= 0 ||
+                    securingBookUid === (selectedBook.rfidUid || selectedBook.qrCode).toUpperCase()
+                  }
+                  onClick={() => void handleStudentSecureBook(selectedBook)}
+                >
+                  <span>
+                    {(selectedBook.availableCopies ?? 6) <= 0
+                      ? "Out of Stock"
+                      : "Secure Copy (-1 DB)"}
+                  </span>
+                </button>
+              ) : (
+                <span>AI Demand Score: {selectedBook.demandScore}%</span>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {avatarPickerTarget && (
+        <AvatarPickerModal
+          selectedUrl={
+            avatarPickerTarget === "student-profile"
+              ? profileDraft?.avatarUrl || AVATAR_PRESETS[0].url
+              : newStuAvatarUrl
+          }
+          onSelect={(url) => {
+            if (avatarPickerTarget === "student-profile") {
+              setProfileDraft((d) => (d ? { ...d, avatarUrl: url } : d));
+            } else {
+              setNewStuAvatarUrl(url);
+            }
+          }}
+          onUploadFile={
+            avatarPickerTarget === "student-profile" ? handlePfpFileChange : handleNewStuPfpUpload
+          }
+          onClose={() => setAvatarPickerTarget(null)}
+        />
+      )}
+
+      {showCourseIconPicker && (
+        <CourseIconPickerModal
+          selectedUrl={newBookIconUrl}
+          onSelect={(url) => setNewBookIconUrl(url)}
+          onClose={() => setShowCourseIconPicker(false)}
+        />
       )}
     </div>
   );

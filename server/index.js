@@ -717,6 +717,11 @@ const server = http.createServer(async (req, res) => {
       const author = String(data.author || "Faculty Press").trim();
       const category = String(data.category || "Core CS").trim();
       const shelf = String(data.shelf || "Rack E1").trim();
+      const iconUrl = typeof data.iconUrl === "string" && data.iconUrl ? data.iconUrl : undefined;
+      const coverSrc =
+        typeof data.coverSrc === "string" && data.coverSrc.trim()
+          ? data.coverSrc.trim()
+          : "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=1200&q=80";
       if (!title) {
         sendJson(res, 400, { error: "Book title is required." });
         return;
@@ -738,8 +743,9 @@ const server = http.createServer(async (req, res) => {
         spineColor: "#1E2A3A",
         textColor: "#FFFFFF",
         coverColor: "#26364A",
+        ...(iconUrl ? { iconUrl } : {}),
         cover: {
-          src: "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=1200&q=80",
+          src: coverSrc,
           alt: title,
         },
       };
@@ -800,6 +806,7 @@ const server = http.createServer(async (req, res) => {
         email: String(data.email || `${name.toLowerCase().replace(/\s+/g, ".")}@ycp.edu.in`).trim(),
         phone: String(data.phone || "+91 98230 00000").trim(),
         role: String(data.role || "Student").trim(),
+        ...(typeof data.avatarUrl === "string" && data.avatarUrl ? { avatarUrl: data.avatarUrl } : {}),
         status: "Active",
         alertPermission: "Pending",
         readinessScore: 80,
