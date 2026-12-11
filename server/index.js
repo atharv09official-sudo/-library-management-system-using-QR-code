@@ -801,12 +801,64 @@ const server = http.createServer(async (req, res) => {
         phone: String(data.phone || "+91 98230 00000").trim(),
         role: String(data.role || "Student").trim(),
         status: "Active",
+        alertPermission: "Pending",
         readinessScore: 80,
         streakDays: 1,
         points: 50,
       };
       STUDENTS.push(student);
       sendJson(res, 201, { ok: true, student, students: STUDENTS });
+    } catch {
+      sendJson(res, 400, { error: "Invalid JSON payload." });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/student/alert-request" && req.method === "POST") {
+    const sess = requireRole(req, res, ["student", "admin"]);
+    if (!sess) return;
+    try {
+      const data = JSON.parse((await readBody(req)) || "{}");
+      const targetEnrolment =
+        sess.role === "student" ? sess.user.enrolmentNo : String(data.enrolmentNo || "");
+      const stu = STUDENTS.find((s) => s.enrolmentNo === targetEnrolment);
+      if (!stu) {
+        sendJson(res, 404, { error: "Student record not found." });
+        return;
+      }
+      if (typeof data.email === "string" && data.email.trim()) {
+        stu.email = data.email.trim();
+      }
+      if (typeof data.phone === "string" && data.phone.trim()) {
+        stu.phone = data.phone.trim();
+      }
+      stu.alertPermission = "Pending";
+      if (sess.role === "student") sess.user = stu;
+      sendJson(res, 200, {
+        ok: true,
+        message: "Alert Email & SMS saved and queued for Admin verification.",
+        student: stu,
+        students: STUDENTS,
+      });
+    } catch {
+      sendJson(res, 400, { error: "Invalid JSON payload." });
+    }
+    return;
+  }
+
+  if (url.pathname === "/api/admin/students/alert-permission" && req.method === "POST") {
+    if (!requireRole(req, res, ["admin"])) return;
+    try {
+      const data = JSON.parse((await readBody(req)) || "{}");
+      const enrolmentNo = String(data.enrolmentNo || "").trim();
+      const perm = String(data.alertPermission || "Verified").trim();
+      const stu = STUDENTS.find((s) => s.enrolmentNo === enrolmentNo);
+      if (!stu) {
+        sendJson(res, 404, { error: "User not found." });
+        return;
+      }
+      stu.alertPermission = perm === "Revoked" || perm === "Pending" ? perm : "Verified";
+      sendJson(res, 200, { ok: true, student: stu, students: STUDENTS });
     } catch {
       sendJson(res, 400, { error: "Invalid JSON payload." });
     }

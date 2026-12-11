@@ -58,7 +58,7 @@ import "./App.css";
 type PortalView = "overview" | "student" | "admin";
 type ScanMode = "study" | "issue" | "return";
 type StudentTab = "counter" | "profile" | "recommendations" | "alerts";
-type AdminTab = "issue" | "books" | "students" | "transactions" | "settings";
+type AdminTab = "issue" | "students" | "create-user" | "books" | "transactions" | "settings";
 
 interface ScanLog {
   id: string;
@@ -213,6 +213,7 @@ export function App() {
   const [adminLateDays, setAdminLateDays] = useState(0);
   const [adminScanning, setAdminScanning] = useState(false);
   const [inspectedUser, setInspectedUser] = useState<StudentMember | null>(null);
+  const [userFilter, setUserFilter] = useState<"All" | "Active" | "Detained" | "Pending">("All");
   const [newTitle, setNewTitle] = useState("");
   const [newAuthor, setNewAuthor] = useState("");
   const [newCategory, setNewCategory] = useState("Core CS");
@@ -228,6 +229,14 @@ export function App() {
   const [newStuRole, setNewStuRole] = useState("Registered Student");
   const [adminMsg, setAdminMsg] = useState<{ text: string; isError?: boolean } | null>(null);
   const [dashboardSearch, setDashboardSearch] = useState("");
+  const [alertRequestMsg, setAlertRequestMsg] = useState<{ text: string; isError?: boolean } | null>(
+    null
+  );
+  const [savingAlertReq, setSavingAlertReq] = useState(false);
+
+  const isLoggedInDashboard =
+    (view === "student" && authRole === "student" && Boolean(loggedStudent)) ||
+    (view === "admin" && authRole === "admin");
 
   // Admin Reminder Settings (Gmail & SMS)
   const [settings, setSettings] = useState<ReminderSettingsState>(DEFAULT_SETTINGS);
@@ -862,6 +871,99 @@ export function App() {
     }
   };
 
+  const handleStudentAlertRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!profileDraft) return;
+    setSavingAlertReq(true);
+    setAlertRequestMsg(null);
+    try {
+      const res = await fetch("/api/student/alert-request", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          enrolmentNo: profileDraft.enrolmentNo,
+          email: profileDraft.email,
+          phone: profileDraft.phone,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAlertRequestMsg({
+          text: data?.error || "Unable to submit verification request.",
+          isError: true,
+        });
+      } else {
+        const updated: StudentMember = {
+          ...profileDraft,
+          ...(data.student || {}),
+          alertPermission: "Pending",
+        };
+        setLoggedStudent(updated);
+        setProfileDraft(updated);
+        setStudents((prev) =>
+          prev.map((s) => (s.enrolmentNo === updated.enrolmentNo ? updated : s))
+        );
+        setAlertRequestMsg({
+          text:
+            data.message ||
+            "Email & SMS saved. Verification submitted to Admin for alert permission.",
+        });
+      }
+    } catch {
+      const updated: StudentMember = {
+        ...profileDraft,
+        alertPermission: "Pending",
+      };
+      setLoggedStudent(updated);
+      setProfileDraft(updated);
+      setStudents((prev) =>
+        prev.map((s) => (s.enrolmentNo === updated.enrolmentNo ? updated : s))
+      );
+      setAlertRequestMsg({
+        text: "Saved locally & marked Pending Admin Verification.",
+      });
+    } finally {
+      setSavingAlertReq(false);
+    }
+  };
+
+  const handleAdminAlertPermission = async (
+    enrolmentNo: string,
+    alertPermission: "Verified" | "Revoked"
+  ) => {
+    setAdminMsg(null);
+    try {
+      const res = await fetch("/api/admin/students/alert-permission", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ enrolmentNo, alertPermission }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.students)) {
+        setStudents(data.students);
+        if (loggedStudent?.enrolmentNo === enrolmentNo && data.student) {
+          setLoggedStudent(data.student);
+          setProfileDraft(data.student);
+        }
+        setAdminMsg({
+          text: `${data.student?.name || enrolmentNo} alert channel permission set to ${alertPermission}.`,
+        });
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    setStudents((prev) =>
+      prev.map((s) => (s.enrolmentNo === enrolmentNo ? { ...s, alertPermission } : s))
+    );
+    if (loggedStudent?.enrolmentNo === enrolmentNo) {
+      const updated = { ...loggedStudent, alertPermission };
+      setLoggedStudent(updated);
+      setProfileDraft(updated);
+    }
+    setAdminMsg({ text: `Alert permission updated to ${alertPermission}.` });
+  };
+
   return (
     <div className="page">
       {/* ── Ambient Atmospheric Orbs & 3D Polygons ── */}
@@ -1429,15 +1531,8 @@ export function App() {
                           {studentTab === "recommendations" && "AI Book Discovery"}
                           {studentTab === "alerts" && "Gmail & SMS Alerts"}
                         </strong>
-                        <span>· Synced live</span>
                       </div>
                       <div className="kept-header-right">
-                        <div className="kept-avatar-stack">
-                          {students.slice(0, 3).map((m) => (
-                            <img key={m.enrolmentNo} src={m.avatarUrl} alt={m.name} />
-                          ))}
-                          <span className="kept-avatar-count">+{students.length}</span>
-                        </div>
                         <span className="kept-date-pill">
                           <QrCode size={13} />
                           {loggedStudent.qrId}
@@ -1559,7 +1654,6 @@ export function App() {
 
                           <div className="scanner-grid">
                       <MagicCard className="scanner-panel">
-                        <BorderBeam />
                         <form onSubmit={handleQrScan}>
                           <div className="field-label">My QR Counter Action</div>
                           <div className="mode-pills">
@@ -2096,7 +2190,7 @@ export function App() {
                   )}
 
                   {studentTab === "recommendations" && (
-                    <div className="editions-grid">
+                    <div className="book-pick-grid">
                       {books
                         .filter((b) => {
                           const q = dashboardSearch.trim().toLowerCase();
@@ -2104,21 +2198,27 @@ export function App() {
                           return (
                             b.title.toLowerCase().includes(q) ||
                             b.qrCode.toLowerCase().includes(q) ||
-                            b.category.toLowerCase().includes(q)
+                            b.category.toLowerCase().includes(q) ||
+                            b.author.toLowerCase().includes(q)
                           );
                         })
                         .slice()
                         .sort((a, b) => b.demandScore - a.demandScore)
                         .slice(0, 8)
                         .map((book) => (
-                          <MagicCard key={book.id}>
-                            <div className="edition-card-body">
-                              <div className="edition-swatch-row">
-                                <div
-                                  className="edition-swatch"
-                                  style={{ backgroundColor: book.spineColor }}
-                                  aria-hidden="true"
-                                />
+                          <div key={book.id} className="book-pick-card">
+                            <div
+                              className="book-pick-cover"
+                              style={{ backgroundColor: book.coverColor || book.spineColor }}
+                            >
+                              <img src={book.cover.src} alt={book.cover.alt || book.title} />
+                              <div className="book-pick-cover-scrim" />
+                              <span className="book-pick-qr-tag">{book.qrCode}</span>
+                            </div>
+
+                            <div className="book-pick-body">
+                              <div className="book-pick-top">
+                                <span className="book-pick-cat">{book.category}</span>
                                 <span
                                   className={`status-badge ${
                                     book.status === "Available" ? "available" : "issued"
@@ -2127,65 +2227,191 @@ export function App() {
                                   {book.status}
                                 </span>
                               </div>
-                              <div className="edition-category">
-                                {book.qrCode} · AI Match {book.demandScore}%
+                              <h3 className="book-pick-title">{book.title}</h3>
+                              <div className="book-pick-author">by {book.author}</div>
+                              <p className="book-pick-summary">{book.summary}</p>
+                              <div className="book-pick-match-row tabular-nums">
+                                <span>AI Match {book.demandScore}%</span>
+                                <div className="book-pick-bar">
+                                  <span style={{ width: `${book.demandScore}%` }} />
+                                </div>
                               </div>
-                              <h3 className="edition-title">{book.title}</h3>
-                              <div className="edition-footer" style={{ marginTop: "auto" }}>
-                                <span>{book.shelf}</span>
+                              <div className="book-pick-foot">
+                                <span>Shelf: {book.shelf}</span>
                                 <button
                                   type="button"
-                                  className="edition-btn"
+                                  className="kept-primary-black-btn inline"
+                                  style={{ height: 30, fontSize: "0.76rem", padding: "0 12px" }}
                                   onClick={() => {
                                     setBookQr(book.qrCode);
                                     setScanMode("issue");
                                     setStudentTab("counter");
                                   }}
                                 >
-                                  Issue via QR →
+                                  Issue via QR
                                 </button>
                               </div>
                             </div>
-                          </MagicCard>
+                          </div>
                         ))}
                     </div>
                   )}
 
-                  {studentTab === "alerts" && (
-                    <div className="settings-grid">
-                      <div className="settings-card">
-                        <div className="settings-card-head">
-                          <span className="settings-card-title">
-                            <Mail size={18} color="#3b82f6" />
-                            Gmail Due Reminders
-                          </span>
-                          <span className="status-badge available">
-                            {settings.gmail.enabled ? "Active" : "Paused"}
-                          </span>
+                  {studentTab === "alerts" && profileDraft && (
+                    <form onSubmit={handleStudentAlertRequest}>
+                      <div
+                        className="kept-card"
+                        style={{
+                          marginBottom: 16,
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700, color: "#111315", fontSize: "0.96rem" }}>
+                            Admin Alert Permission Status
+                          </div>
+                          <div style={{ fontSize: "0.82rem", color: "#6b7280", marginTop: 2 }}>
+                            {profileDraft.alertPermission === "Pending"
+                              ? "Your updated Gmail & SMS contact details are awaiting Admin verification before alerts dispatch."
+                              : profileDraft.alertPermission === "Revoked"
+                                ? "Alerts are paused by Admin. Update and request re-verification below."
+                                : `Admin verified! Automatic ${settings.leadDays}-day due reminders are enabled.`}
+                          </div>
                         </div>
-                        <p className="edition-summary">
-                          Automatic Gmail alerts are dispatched{" "}
-                          <strong>{settings.leadDays} days</strong> before any issued book&apos;s
-                          return deadline to <code>{loggedStudent.email}</code>.
-                        </p>
+                        <span
+                          className={`alert-verify-pill ${
+                            profileDraft.alertPermission === "Pending"
+                              ? "pending"
+                              : profileDraft.alertPermission === "Revoked"
+                                ? "revoked"
+                                : "verified"
+                          }`}
+                        >
+                          <ShieldCheck size={14} />
+                          {profileDraft.alertPermission || "Verified"}
+                        </span>
                       </div>
 
-                      <div className="settings-card">
-                        <div className="settings-card-head">
-                          <span className="settings-card-title">
-                            <MessageSquare size={18} color="#2d6a4f" />
-                            SMS Due Reminders
-                          </span>
-                          <span className="status-badge available">
-                            {settings.sms.enabled ? "Active" : "Paused"}
-                          </span>
+                      <div className="settings-grid">
+                        <div className="settings-card">
+                          <div className="settings-card-head">
+                            <span className="settings-card-title">
+                              <Mail size={18} color="#0070f3" />
+                              Gmail Due Reminders
+                            </span>
+                            <span
+                              className={`status-badge ${
+                                settings.gmail.enabled &&
+                                profileDraft.alertPermission !== "Revoked" &&
+                                profileDraft.alertPermission !== "Pending"
+                                  ? "available"
+                                  : "issued"
+                              }`}
+                            >
+                              {profileDraft.alertPermission === "Pending"
+                                ? "Pending Verify"
+                                : profileDraft.alertPermission === "Revoked"
+                                  ? "Permission Revoked"
+                                  : settings.gmail.enabled
+                                    ? "Permitted & Active"
+                                    : "Paused by Admin"}
+                            </span>
+                          </div>
+                          <div className="auth-field" style={{ marginTop: 10 }}>
+                            <label className="field-label" htmlFor="stu-alert-email">
+                              Student Notification Gmail / Email
+                            </label>
+                            <input
+                              id="stu-alert-email"
+                              type="email"
+                              className="text-box"
+                              placeholder="your.name@gmail.com"
+                              value={profileDraft.email ?? ""}
+                              onChange={(e) =>
+                                setProfileDraft((d) => (d ? { ...d, email: e.target.value } : d))
+                              }
+                              required
+                            />
+                          </div>
+                          <p className="edition-summary">
+                            Automatic Gmail alerts are dispatched{" "}
+                            <strong>{settings.leadDays} days</strong> before any issued book&apos;s
+                            return deadline once verified by Admin.
+                          </p>
                         </div>
-                        <p className="edition-summary">
-                          SMS reminders are queued to <code>{loggedStudent.phone}</code> to prevent
-                          the ₹10/day late-return penalty.
-                        </p>
+
+                        <div className="settings-card">
+                          <div className="settings-card-head">
+                            <span className="settings-card-title">
+                              <MessageSquare size={18} color="#10b981" />
+                              SMS Due Reminders
+                            </span>
+                            <span
+                              className={`status-badge ${
+                                settings.sms.enabled &&
+                                profileDraft.alertPermission !== "Revoked" &&
+                                profileDraft.alertPermission !== "Pending"
+                                  ? "available"
+                                  : "issued"
+                              }`}
+                            >
+                              {profileDraft.alertPermission === "Pending"
+                                ? "Pending Verify"
+                                : profileDraft.alertPermission === "Revoked"
+                                  ? "Permission Revoked"
+                                  : settings.sms.enabled
+                                    ? "Permitted & Active"
+                                    : "Paused by Admin"}
+                            </span>
+                          </div>
+                          <div className="auth-field" style={{ marginTop: 10 }}>
+                            <label className="field-label" htmlFor="stu-alert-phone">
+                              Student SMS Mobile Number
+                            </label>
+                            <input
+                              id="stu-alert-phone"
+                              type="tel"
+                              className="text-box"
+                              placeholder="+91 98230 00137"
+                              value={profileDraft.phone ?? ""}
+                              onChange={(e) =>
+                                setProfileDraft((d) => (d ? { ...d, phone: e.target.value } : d))
+                              }
+                              required
+                            />
+                          </div>
+                          <p className="edition-summary">
+                            SMS reminders warn you before the ₹10/day late-return penalty accrues.
+                          </p>
+                        </div>
                       </div>
-                    </div>
+
+                      {alertRequestMsg && (
+                        <div
+                          className={`subscribe-status ${alertRequestMsg.isError ? "error" : ""}`}
+                          style={{ marginBottom: 14, marginTop: 0 }}
+                        >
+                          {alertRequestMsg.text}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        className="kept-primary-black-btn inline"
+                        disabled={savingAlertReq}
+                      >
+                        <Save size={14} />
+                        <span>
+                          {savingAlertReq
+                            ? "Submitting..."
+                            : "Save Email / SMS & Request Admin Verification"}
+                        </span>
+                      </button>
+                    </form>
                   )}
                     </div>
                   </div>
@@ -2310,6 +2536,9 @@ export function App() {
                       <span>New Book Issue</span>
                     </button>
 
+                    <div className="admin-sidebar-label" style={{ paddingTop: 4 }}>
+                      Circulation Desk
+                    </div>
                     <button
                       type="button"
                       className={`admin-nav-btn ${adminTab === "issue" ? "active" : ""}`}
@@ -2319,18 +2548,6 @@ export function App() {
                         <ArrowLeftRight size={16} />
                         <span>Overview &amp; Issue Desk</span>
                       </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`admin-nav-btn ${adminTab === "students" ? "active" : ""}`}
-                      onClick={() => setAdminTab("students")}
-                    >
-                      <span className="kept-nav-left">
-                        <Users size={16} />
-                        <span>Users &amp; Students</span>
-                      </span>
-                      <span className="kept-nav-pill">{students.length}</span>
                     </button>
 
                     <button
@@ -2360,6 +2577,34 @@ export function App() {
                     </button>
 
                     <div className="kept-sidebar-divider" />
+                    <div className="admin-sidebar-label">Students &amp; Users</div>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "students" ? "active" : ""}`}
+                      onClick={() => setAdminTab("students")}
+                    >
+                      <span className="kept-nav-left">
+                        <Users size={16} />
+                        <span>Students Directory</span>
+                      </span>
+                      <span className="kept-nav-pill">{students.length}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`admin-nav-btn ${adminTab === "create-user" ? "active" : ""}`}
+                      onClick={() => setAdminTab("create-user")}
+                    >
+                      <span className="kept-nav-left">
+                        <UserPlus size={16} />
+                        <span>Add Student / User</span>
+                      </span>
+                      <span className="kept-nav-pill blue">New</span>
+                    </button>
+
+                    <div className="kept-sidebar-divider" />
+                    <div className="admin-sidebar-label">Alerts &amp; Config</div>
 
                     <button
                       type="button"
@@ -2370,7 +2615,11 @@ export function App() {
                         <Settings size={16} />
                         <span>Reminder Settings</span>
                       </span>
-                      <span className="kept-nav-pill">{settings.leadDays}d</span>
+                      <span className="kept-nav-pill">
+                        {students.filter((s) => s.alertPermission === "Pending").length > 0
+                          ? `${students.filter((s) => s.alertPermission === "Pending").length} req`
+                          : `${settings.leadDays}d`}
+                      </span>
                     </button>
                   </aside>
 
@@ -2381,20 +2630,14 @@ export function App() {
                         <span>&gt;</span>
                         <strong>
                           {adminTab === "issue" && "Overview & Issue Desk"}
-                          {adminTab === "students" && "Users & Students"}
+                          {adminTab === "students" && "Students Directory"}
+                          {adminTab === "create-user" && "Add New Student / User"}
                           {adminTab === "books" && "Book QR Inventory"}
                           {adminTab === "transactions" && "Transactions & Fines"}
                           {adminTab === "settings" && "Gmail & SMS Settings"}
                         </strong>
-                        <span>· Synced live</span>
                       </div>
                       <div className="kept-header-right">
-                        <div className="kept-avatar-stack">
-                          {students.slice(0, 3).map((s) => (
-                            <img key={s.enrolmentNo} src={s.avatarUrl} alt={s.name} />
-                          ))}
-                          <span className="kept-avatar-count">+{students.length}</span>
-                        </div>
                         <span className="kept-date-pill">
                           <ShieldCheck size={13} />
                           Head Librarian
@@ -2419,10 +2662,10 @@ export function App() {
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
-                            onClick={() => setAdminTab("students")}
+                            onClick={() => setAdminTab("create-user")}
                           >
                             <UserPlus size={14} />
-                            <span>Create User</span>
+                            <span>Add Student / User</span>
                           </button>
                         </div>
                       </div>
@@ -2764,9 +3007,25 @@ export function App() {
                                   <code className="font-mono">{b.qrCode}</code>
                                 </td>
                                 <td>
-                                  <strong>{b.title}</strong>
-                                  <div style={{ fontSize: "0.78rem", color: "var(--dusk-300)" }}>
-                                    {b.author} · {b.category}
+                                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                    <img
+                                      src={b.cover.src}
+                                      alt={b.title}
+                                      style={{
+                                        width: 34,
+                                        height: 46,
+                                        borderRadius: 6,
+                                        objectFit: "cover",
+                                        flexShrink: 0,
+                                        border: "1px solid #e5e8ee",
+                                      }}
+                                    />
+                                    <div>
+                                      <strong>{b.title}</strong>
+                                      <div style={{ fontSize: "0.78rem", color: "var(--dusk-300)" }}>
+                                        {b.author} · {b.category}
+                                      </div>
+                                    </div>
                                   </div>
                                 </td>
                                 <td>{b.shelf}</td>
@@ -2796,63 +3055,108 @@ export function App() {
                     </div>
                   )}
 
-                  {adminTab === "students" && (
-                    <div>
-                      <form className="admin-create-user-card" onSubmit={handleAdminAddStudent}>
-                        <div
-                          style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 10,
-                          }}
-                        >
-                          <div>
-                            <div className="field-label">Create New Student / User Account</div>
-                            <div style={{ fontSize: "0.82rem", color: "var(--dusk-400)" }}>
-                              Generates a unique QR Library Card ID (`STU-QR-...`) for instant login &amp; issue desk access.
-                            </div>
-                          </div>
-                          <ShimmerButton type="submit">
-                            <UserPlus size={15} />
-                            <span>Create User</span>
-                          </ShimmerButton>
+                  {adminTab === "create-user" && (
+                    <form
+                      className="admin-create-user-card"
+                      style={{ marginBottom: 0 }}
+                      onSubmit={handleAdminAddStudent}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          paddingBottom: 14,
+                          borderBottom: "1px solid #eceef2",
+                        }}
+                      >
+                        <div>
+                          <h3 className="kept-card-title" style={{ fontSize: "1.06rem" }}>
+                            Register New Student / User Account
+                          </h3>
+                          <p className="kept-card-sub">
+                            Creates an active student account, assigns a personal QR card (`STU-QR-...`), and uses the last 4 digits of PRN as default passcode.
+                          </p>
                         </div>
+                        <button
+                          type="button"
+                          className="admin-mini-btn tap-feedback"
+                          onClick={() => setAdminTab("students")}
+                        >
+                          <Users size={13} /> View Students Directory
+                        </button>
+                      </div>
 
-                        <div className="admin-create-user-grid">
+                      <div className="admin-create-user-grid" style={{ marginTop: 18 }}>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-name">
+                            Full Name *
+                          </label>
                           <input
+                            id="new-stu-name"
                             className="text-box"
-                            placeholder="Full Name *"
+                            placeholder="e.g. Aarav Kulkarni"
                             value={newStuName}
                             onChange={(e) => setNewStuName(e.target.value)}
                             required
                           />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-roll">
+                            Roll Number *
+                          </label>
                           <input
+                            id="new-stu-roll"
                             className="text-box"
-                            placeholder="Roll No (e.g. 25) *"
+                            placeholder="e.g. 25"
                             value={newStuRoll}
                             onChange={(e) => setNewStuRoll(e.target.value)}
                             required
                           />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-enrol">
+                            Enrolment / PRN *
+                          </label>
                           <input
+                            id="new-stu-enrol"
                             className="text-box"
-                            placeholder="Enrolment / PRN *"
+                            placeholder="e.g. 24213200199"
                             value={newStuEnrol}
                             onChange={(e) => setNewStuEnrol(e.target.value)}
                             required
                           />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-dept">
+                            Department
+                          </label>
                           <select
+                            id="new-stu-dept"
                             className="text-box"
                             value={newStuDept}
                             onChange={(e) => setNewStuDept(e.target.value)}
                           >
-                            <option value="Computer Science & Engineering">Computer Science &amp; Engineering</option>
+                            <option value="Computer Science & Engineering">
+                              Computer Science &amp; Engineering
+                            </option>
                             <option value="Information Technology">Information Technology</option>
-                            <option value="Artificial Intelligence & Data Science">Artificial Intelligence &amp; Data Science</option>
-                            <option value="Electronics & Telecommunication">Electronics &amp; Telecommunication</option>
+                            <option value="Artificial Intelligence & Data Science">
+                              Artificial Intelligence &amp; Data Science
+                            </option>
+                            <option value="Electronics & Telecommunication">
+                              Electronics &amp; Telecommunication
+                            </option>
                           </select>
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-year">
+                            Academic Year
+                          </label>
                           <select
+                            id="new-stu-year"
                             className="text-box"
                             value={newStuYear}
                             onChange={(e) => setNewStuYear(e.target.value)}
@@ -2862,7 +3166,13 @@ export function App() {
                             <option value="Third Year">Third Year</option>
                             <option value="Final Year">Final Year</option>
                           </select>
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-sem">
+                            Current Semester
+                          </label>
                           <select
+                            id="new-stu-sem"
                             className="text-box"
                             value={newStuSem}
                             onChange={(e) => setNewStuSem(e.target.value)}
@@ -2872,20 +3182,38 @@ export function App() {
                             <option value="Semester 6">Semester 6</option>
                             <option value="Semester 8">Semester 8</option>
                           </select>
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-email">
+                            Notification Email
+                          </label>
                           <input
+                            id="new-stu-email"
                             className="text-box"
                             type="email"
-                            placeholder="Email (optional)"
+                            placeholder="student@ycp.edu.in"
                             value={newStuEmail}
                             onChange={(e) => setNewStuEmail(e.target.value)}
                           />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-phone">
+                            SMS Mobile Number
+                          </label>
                           <input
+                            id="new-stu-phone"
                             className="text-box"
-                            placeholder="Phone (+91 ...)"
+                            placeholder="+91 98230 00000"
                             value={newStuPhone}
                             onChange={(e) => setNewStuPhone(e.target.value)}
                           />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="new-stu-role">
+                            Member Role
+                          </label>
                           <select
+                            id="new-stu-role"
                             className="text-box"
                             value={newStuRole}
                             onChange={(e) => setNewStuRole(e.target.value)}
@@ -2895,23 +3223,93 @@ export function App() {
                             <option value="Teaching Assistant">Teaching Assistant</option>
                           </select>
                         </div>
-                      </form>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          marginTop: 20,
+                          paddingTop: 14,
+                          borderTop: "1px solid #eceef2",
+                        }}
+                      >
+                        <div style={{ fontSize: "0.79rem", color: "#6b7280" }}>
+                          Assigned QR ID preview:{" "}
+                          <code className="font-mono" style={{ color: "#111315", fontWeight: 600 }}>
+                            STU-QR-{newStuEnrol.trim() || "XXXXXXXXXXX"}
+                          </code>
+                        </div>
+                        <button type="submit" className="kept-primary-black-btn inline">
+                          <UserPlus size={14} />
+                          <span>Create Student / User</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {adminTab === "students" && (
+                    <div>
+                      <div
+                        className="kept-card"
+                        style={{
+                          marginBottom: 16,
+                          padding: "14px 18px",
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                        }}
+                      >
+                        <div className="mode-pills" style={{ marginBottom: 0 }}>
+                          {(["All", "Active", "Detained", "Pending"] as const).map((flt) => (
+                            <button
+                              key={flt}
+                              type="button"
+                              className={`mode-pill ${userFilter === flt ? "active" : ""}`}
+                              onClick={() => setUserFilter(flt)}
+                            >
+                              <span>
+                                {flt === "Pending" ? "Pending Alert Verify" : `${flt} Students`}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          className="kept-primary-black-btn inline"
+                          onClick={() => setAdminTab("create-user")}
+                        >
+                          <UserPlus size={14} />
+                          <span>Add Student / User</span>
+                        </button>
+                      </div>
 
                       <div className="admin-table-wrap">
                         <table className="admin-table">
                           <thead>
                             <tr>
-                              <th>User / PFP</th>
+                              <th>Student / PFP</th>
                               <th>Roll &amp; PRN</th>
-                              <th>Contact &amp; Dept</th>
+                              <th>Academic &amp; Contact</th>
                               <th>QR ID</th>
-                              <th>Status</th>
+                              <th>Standing</th>
+                              <th>Alert Perm</th>
                               <th>Actions</th>
                             </tr>
                           </thead>
                           <tbody>
                             {students
                               .filter((s) => {
+                                if (userFilter === "Active" && s.status === "Detained") return false;
+                                if (userFilter === "Detained" && s.status !== "Detained") return false;
+                                if (userFilter === "Pending" && s.alertPermission !== "Pending")
+                                  return false;
                                 const q = dashboardSearch.trim().toLowerCase();
                                 if (!q) return true;
                                 return (
@@ -2920,92 +3318,110 @@ export function App() {
                                   s.rollNo.toLowerCase().includes(q)
                                 );
                               })
-                              .map((s) => (
-                              <tr key={s.enrolmentNo}>
-                                <td>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                                    <img
-                                      src={s.avatarUrl}
-                                      alt={s.name}
-                                      style={{
-                                        width: 36,
-                                        height: 36,
-                                        borderRadius: "50%",
-                                        objectFit: "cover",
-                                        border: "2px solid rgba(55, 114, 255, 0.25)",
-                                      }}
-                                    />
-                                    <div>
-                                      <strong>{s.name}</strong>
-                                      <div style={{ fontSize: "0.75rem", color: "var(--dusk-400)" }}>
-                                        {s.role}
+                              .map((s) => {
+                                const perm = s.alertPermission || "Verified";
+                                return (
+                                  <tr key={s.enrolmentNo}>
+                                    <td>
+                                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                        <img
+                                          src={s.avatarUrl}
+                                          alt={s.name}
+                                          style={{
+                                            width: 36,
+                                            height: 36,
+                                            borderRadius: "50%",
+                                            objectFit: "cover",
+                                            border: "2px solid rgba(55, 114, 255, 0.25)",
+                                          }}
+                                        />
+                                        <div>
+                                          <strong>{s.name}</strong>
+                                          <div style={{ fontSize: "0.75rem", color: "#6b7280" }}>
+                                            {s.role}
+                                          </div>
+                                        </div>
                                       </div>
-                                    </div>
-                                  </div>
-                                </td>
-                                <td>
-                                  <div>Roll {s.rollNo}</div>
-                                  <div style={{ fontSize: "0.75rem", color: "var(--dusk-400)" }}>
-                                    {s.enrolmentNo}
-                                  </div>
-                                </td>
-                                <td>
-                                  <div style={{ fontSize: "0.8rem" }}>{s.department}</div>
-                                  <div style={{ fontSize: "0.74rem", color: "var(--dusk-400)" }}>
-                                    {s.email || "—"} {s.phone ? `· ${s.phone}` : ""}
-                                  </div>
-                                </td>
-                                <td>
-                                  <code className="font-mono">{s.qrId}</code>
-                                </td>
-                                <td>
-                                  <span
-                                    className={`status-pill ${
-                                      s.status === "Detained" ? "issued" : "available"
-                                    }`}
-                                  >
-                                    {s.status || "Active"}
-                                  </span>
-                                </td>
-                                <td>
-                                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                    <button
-                                      type="button"
-                                      className="admin-mini-btn tap-feedback"
-                                      onClick={() => setInspectedUser(s)}
-                                    >
-                                      <Eye size={13} /> View
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="admin-mini-btn tap-feedback"
-                                      onClick={() => {
-                                        setAdminStudentQr(s.qrId);
-                                        setAdminScanMode("issue");
-                                        setAdminTab("issue");
-                                      }}
-                                    >
-                                      <ArrowLeftRight size={13} /> Issue
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="admin-mini-btn tap-feedback"
-                                      onClick={() => handleToggleUserStatus(s.enrolmentNo)}
-                                    >
-                                      {s.status === "Detained" ? (
-                                        <>
-                                          <UserCheck size={13} /> Activate
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Ban size={13} /> Detain
-                                        </>
-                                      )}
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
+                                    </td>
+                                    <td>
+                                      <div>Roll {s.rollNo}</div>
+                                      <div style={{ fontSize: "0.75rem", color: "#6b7280" }}>
+                                        {s.enrolmentNo}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <div style={{ fontSize: "0.8rem" }}>
+                                        {s.department} · {s.semester || "Sem 6"}
+                                      </div>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        {s.email || "—"} {s.phone ? `· ${s.phone}` : ""}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <code className="font-mono">{s.qrId}</code>
+                                    </td>
+                                    <td>
+                                      <span
+                                        className={`status-pill ${
+                                          s.status === "Detained" ? "issued" : "available"
+                                        }`}
+                                      >
+                                        {s.status || "Active"}
+                                      </span>
+                                    </td>
+                                    <td>
+                                      <span
+                                        className={`alert-verify-pill ${
+                                          perm === "Pending"
+                                            ? "pending"
+                                            : perm === "Revoked"
+                                              ? "revoked"
+                                              : "verified"
+                                        }`}
+                                      >
+                                        {perm}
+                                      </span>
+                                    </td>
+                                    <td>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                        <button
+                                          type="button"
+                                          className="admin-mini-btn tap-feedback"
+                                          onClick={() => setInspectedUser(s)}
+                                        >
+                                          <Eye size={13} /> View
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="admin-mini-btn tap-feedback"
+                                          onClick={() => {
+                                            setAdminStudentQr(s.qrId);
+                                            setAdminScanMode("issue");
+                                            setAdminTab("issue");
+                                          }}
+                                        >
+                                          <ArrowLeftRight size={13} /> Issue
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="admin-mini-btn tap-feedback"
+                                          onClick={() => handleToggleUserStatus(s.enrolmentNo)}
+                                        >
+                                          {s.status === "Detained" ? (
+                                            <>
+                                              <UserCheck size={13} /> Activate
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Ban size={13} /> Detain
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                           </tbody>
                         </table>
                       </div>
@@ -3085,10 +3501,8 @@ export function App() {
                                 </div>
                               </div>
                               <div className="admin-kpi-card" style={{ padding: 12 }}>
-                                <div className="field-label">CGPA &amp; Readiness</div>
-                                <strong>
-                                  CGPA {inspectedUser.cgpa || "8.5"} · {inspectedUser.readinessScore || 78}% Ready
-                                </strong>
+                                <div className="field-label">Alert Permission</div>
+                                <strong>{inspectedUser.alertPermission || "Verified"}</strong>
                               </div>
                               <div className="admin-kpi-card" style={{ padding: 12 }}>
                                 <div className="field-label">Account Standing</div>
@@ -3099,11 +3513,24 @@ export function App() {
                             <div
                               style={{
                                 display: "flex",
+                                flexWrap: "wrap",
                                 justifyContent: "flex-end",
                                 gap: 10,
                                 marginTop: 18,
                               }}
                             >
+                              {inspectedUser.alertPermission !== "Verified" && (
+                                <button
+                                  type="button"
+                                  className="admin-mini-btn tap-feedback"
+                                  onClick={() => {
+                                    handleAdminAlertPermission(inspectedUser.enrolmentNo, "Verified");
+                                    setInspectedUser({ ...inspectedUser, alertPermission: "Verified" });
+                                  }}
+                                >
+                                  <UserCheck size={13} /> Verify Alert Channels
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="admin-mini-btn tap-feedback"
@@ -3111,8 +3538,9 @@ export function App() {
                               >
                                 {inspectedUser.status === "Detained" ? "Activate User" : "Detain User"}
                               </button>
-                              <ShimmerButton
+                              <button
                                 type="button"
+                                className="kept-primary-black-btn inline"
                                 onClick={() => {
                                   setAdminStudentQr(inspectedUser.qrId);
                                   setAdminScanMode("issue");
@@ -3122,7 +3550,7 @@ export function App() {
                               >
                                 <ArrowLeftRight size={14} />
                                 <span>Issue / Manage Books for User</span>
-                              </ShimmerButton>
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -3439,14 +3867,113 @@ export function App() {
                         </div>
                       </div>
 
-                      <ShimmerButton type="submit" disabled={savingSettings}>
+                      <button
+                        type="submit"
+                        className="kept-primary-black-btn inline"
+                        disabled={savingSettings}
+                      >
                         <Lock size={15} />
                         <span>
                           {savingSettings
                             ? "Saving Credentials..."
                             : "Save Gmail & SMS Credentials"}
                         </span>
-                      </ShimmerButton>
+                      </button>
+
+                      <div className="kept-card" style={{ marginTop: 22 }}>
+                        <div className="kept-card-head">
+                          <div>
+                            <h3 className="kept-card-title">
+                              User Email &amp; SMS Verification &amp; Alert Permissions
+                            </h3>
+                            <p className="kept-card-sub">
+                              Verify student notification emails and phone numbers before permitting
+                              automated 2-day due alerts.
+                            </p>
+                          </div>
+                          <span className="alert-verify-pill pending">
+                            {students.filter((s) => s.alertPermission === "Pending").length} Pending
+                          </span>
+                        </div>
+
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Student</th>
+                                <th>Notification Gmail / Email</th>
+                                <th>SMS Phone</th>
+                                <th>Alert Permission</th>
+                                <th>Admin Action</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {students.map((s) => {
+                                const perm = s.alertPermission || "Verified";
+                                return (
+                                  <tr key={s.enrolmentNo}>
+                                    <td>
+                                      <strong>{s.name}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        Roll {s.rollNo} · {s.enrolmentNo}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <code className="font-mono" style={{ fontSize: "0.8rem" }}>
+                                        {s.email || "—"}
+                                      </code>
+                                    </td>
+                                    <td>
+                                      <code className="font-mono" style={{ fontSize: "0.8rem" }}>
+                                        {s.phone || "—"}
+                                      </code>
+                                    </td>
+                                    <td>
+                                      <span
+                                        className={`alert-verify-pill ${
+                                          perm === "Pending"
+                                            ? "pending"
+                                            : perm === "Revoked"
+                                              ? "revoked"
+                                              : "verified"
+                                        }`}
+                                      >
+                                        {perm}
+                                      </span>
+                                    </td>
+                                    <td>
+                                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                                        {perm !== "Verified" && (
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn tap-feedback"
+                                            onClick={() =>
+                                              handleAdminAlertPermission(s.enrolmentNo, "Verified")
+                                            }
+                                          >
+                                            <UserCheck size={13} /> Verify &amp; Permit
+                                          </button>
+                                        )}
+                                        {perm !== "Revoked" && (
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn tap-feedback"
+                                            onClick={() =>
+                                              handleAdminAlertPermission(s.enrolmentNo, "Revoked")
+                                            }
+                                          >
+                                            <Ban size={13} /> Revoke
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
                     </form>
                   )}
                     </div>
@@ -3458,11 +3985,19 @@ export function App() {
         )}
       </main>
 
-      {/* ── Revealing Dark Footer (#070b14 + Sliding Cyan Laser Beam) ── */}
-      <footer className="site-footer">
-        <div className="footer-laser-beam" aria-hidden="true" />
-        <div className="footer-glow-orb" aria-hidden="true" />
-        <div className="container">
+      {/* ── Footer (Compact slim dark bar when logged in; Full brand footer on landing/login) ── */}
+      {isLoggedInDashboard ? (
+        <footer className="site-footer site-footer-compact">
+          <div className="footer-compact-inner">
+            <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
+            <span>Dept. of Computer Science · Smart QR Session Active</span>
+          </div>
+        </footer>
+      ) : (
+        <footer className="site-footer">
+          <div className="footer-laser-beam" aria-hidden="true" />
+          <div className="footer-glow-orb" aria-hidden="true" />
+          <div className="container">
           <div className="footer-grid">
             <div>
               <div className="footer-brand">
@@ -3554,7 +4089,8 @@ export function App() {
             <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
           </div>
         </div>
-      </footer>
+        </footer>
+      )}
 
       {selectedBook && (
         <div

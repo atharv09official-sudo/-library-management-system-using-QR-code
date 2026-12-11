@@ -45,6 +45,7 @@ export interface StudentMember {
   streakDays?: number;
   points?: number;
   status?: "Active" | "Detained" | "Archived";
+  alertPermission?: "Verified" | "Pending" | "Revoked";
   badges?: { title: string; level: string }[];
 }
 
