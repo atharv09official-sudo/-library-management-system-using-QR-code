@@ -1957,26 +1957,51 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 10px;
+  margin-top: 12px;
 }
 
 .pfp-upload-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
-  border-radius: 9999px;
-  background: #eaf2f7;
-  color: var(--dusk-700);
-  font-size: 0.76rem;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid #dbe4f0;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.16s ease;
+  transition: background 0.16s ease, border-color 0.16s ease;
 }
 
 .pfp-upload-label:hover {
-  background: #d5e6f2;
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.kept-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e293b;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.kept-mini-btn:hover {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 
 .pfp-preset-btn {
@@ -3350,18 +3375,33 @@
   transform: scale(1.06);
 }
 
-/* ── Soft Pastel Neo-Brutalism Student ID Card (Admin Inspect Modal) ── */
+/* ── Soft Pastel Neo-Brutalism Student ID Card ── */
 .brutal-student-card {
   width: 100%;
-  max-width: 640px;
+  max-width: 660px;
   max-height: 90dvh;
   overflow-y: auto;
-  border-radius: 20px;
-  background: #fdf8ec;
-  border: 2.5px solid #18181b;
-  box-shadow: 7px 7px 0px #18181b;
+  border-radius: 22px;
+  background: #fffcf5;
+  border: 2px solid #334155;
+  box-shadow: 8px 8px 0px #c7d2fe;
   padding: 0;
-  color: #18181b;
+  color: #1e293b;
+}
+
+.brutal-card-topstrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 22px;
+  background: linear-gradient(90deg, #e0e7ff 0%, #fce7f3 52%, #fef3c7 100%);
+  border-bottom: 2px solid #334155;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #334155;
 }
 
 .brutal-card-banner {
@@ -3369,24 +3409,24 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 16px;
   padding: 20px 22px;
-  background: #dbeafe;
-  border-bottom: 2.5px solid #18181b;
+  background: linear-gradient(135deg, #eff6ff 0%, #f5f3ff 60%, #fdf2f8 100%);
+  border-bottom: 2px solid #334155;
 }
 
 .brutal-identity-wrap {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 18px;
 }
 
 .brutal-pfp-frame {
-  width: 78px;
-  height: 78px;
-  border-radius: 16px;
-  border: 2.5px solid #18181b;
-  box-shadow: 4px 4px 0px #18181b;
+  width: 92px;
+  height: 92px;
+  border-radius: 18px;
+  border: 2px solid #334155;
+  box-shadow: 4px 4px 0px #93c5fd;
   object-fit: cover;
   background: #ffffff;
   flex-shrink: 0;
@@ -3395,10 +3435,10 @@
 .brutal-name {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 1.32rem;
+  font-size: 1.38rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #18181b;
+  color: #1e293b;
 }
 
 .brutal-chip-row {
@@ -3406,20 +3446,21 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .brutal-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
+  padding: 4px 11px;
   border-radius: 9999px;
-  border: 2px solid #18181b;
-  font-size: 0.72rem;
+  border: 1.5px solid #334155;
+  box-shadow: 2px 2px 0px #cbd5e1;
+  font-size: 0.73rem;
   font-weight: 700;
-  background: #d1fae5;
-  color: #18181b;
+  background: #dcfce7;
+  color: #1e293b;
 }
 
 .brutal-chip.pink {
@@ -3432,66 +3473,83 @@
 
 .brutal-card-body {
   padding: 20px 22px 22px;
+  background: radial-gradient(circle at top right, rgba(224, 231, 255, 0.35), transparent 55%),
+    #fffcf5;
 }
 
 .brutal-tiles-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 13px;
 }
 
 .brutal-tile {
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 2px solid #18181b;
-  box-shadow: 3px 3px 0px #18181b;
+  padding: 13px 15px;
+  border-radius: 15px;
+  border: 1.5px solid #334155;
+  box-shadow: 3px 3px 0px #cbd5e1;
   background: #ffffff;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.brutal-tile:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #94a3b8;
 }
 
 .brutal-tile-label {
-  font-size: 0.67rem;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.68rem;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: #3f3f46;
-  margin-bottom: 4px;
+  letter-spacing: 0.07em;
+  color: #475569;
+  margin-bottom: 5px;
 }
 
 .brutal-tile-value {
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 700;
-  color: #18181b;
+  color: #0f172a;
   word-break: break-word;
 }
 
 .brutal-tile-sub {
   font-size: 0.76rem;
-  color: #3f3f46;
-  margin-top: 2px;
+  color: #475569;
+  margin-top: 3px;
 }
 
 .brutal-tile-yellow {
-  background: #fef3c7;
+  background: #fef9c3;
+  box-shadow: 3px 3px 0px #fde68a;
 }
 
 .brutal-tile-lavender {
   background: #ede9fe;
+  box-shadow: 3px 3px 0px #ddd6fe;
 }
 
 .brutal-tile-mint {
   background: #dcfce7;
+  box-shadow: 3px 3px 0px #bbf7d0;
 }
 
 .brutal-tile-sky {
   background: #e0f2fe;
+  box-shadow: 3px 3px 0px #bae6fd;
 }
 
 .brutal-tile-peach {
   background: #ffedd5;
+  box-shadow: 3px 3px 0px #fed7aa;
 }
 
 .brutal-tile-rose {
   background: #fce7f3;
+  box-shadow: 3px 3px 0px #fbcfe8;
 }
 
 .brutal-card-footer {
@@ -3502,7 +3560,7 @@
   gap: 10px;
   margin-top: 18px;
   padding-top: 16px;
-  border-top: 2px dashed rgba(24, 24, 27, 0.25);
+  border-top: 2px dashed rgba(51, 65, 85, 0.22);
 }
 
 .brutal-btn {
@@ -3510,11 +3568,11 @@
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
-  border-radius: 10px;
-  border: 2px solid #18181b;
-  box-shadow: 3px 3px 0px #18181b;
+  border-radius: 11px;
+  border: 1.5px solid #334155;
+  box-shadow: 3px 3px 0px #cbd5e1;
   background: #ffffff;
-  color: #18181b;
+  color: #1e293b;
   font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
@@ -3523,12 +3581,12 @@
 
 .brutal-btn:hover {
   transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0px #18181b;
+  box-shadow: 4px 4px 0px #94a3b8;
 }
 
 .brutal-btn:active {
   transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0px #18181b;
+  box-shadow: 1px 1px 0px #cbd5e1;
 }
 
 .brutal-btn.mint {

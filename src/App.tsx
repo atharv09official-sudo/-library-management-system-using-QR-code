@@ -299,6 +299,7 @@ export function App() {
   // Admin Portal state
   const [adminTab, setAdminTab] = useState<AdminTab>("dashboard");
   const [inspectedUser, setInspectedUser] = useState<StudentMember | null>(null);
+  const [showStudentCardModal, setShowStudentCardModal] = useState(false);
   const [userFilter, setUserFilter] = useState<"All" | "Active" | "Detained" | "Pending">("All");
   const [stuDeptFilter, setStuDeptFilter] = useState("All");
   const [stuClassFilter, setStuClassFilter] = useState("All");
@@ -1370,10 +1371,10 @@ export function App() {
             }}
           >
             <span className="brand-mark">
-              <img src={logoSvg} alt="AI Library Logo" className="brand-logo-img" />
+              <img src={logoSvg} alt="YCP Library Logo" className="brand-logo-img" />
             </span>
             <span>
-              AI <span className="brand-accent">Library</span>
+              YCP <span className="brand-accent">Library</span>
             </span>
           </a>
 
@@ -1434,9 +1435,9 @@ export function App() {
               <div className="container">
                 <div className="hero-top">
                   <h1 className="hero-title">
-                    Smart <span style={{ color: "#e63946" }}>RFID</span> Library,{" "}
+                    YCP <span style={{ color: "#e63946" }}>RFID</span>{" "}
                     <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
-                      Reimagined
+                      Library
                     </span>
                     .
                   </h1>
@@ -1524,7 +1525,7 @@ export function App() {
               <div className="container">
                 <div className="section-head">
                   <div>
-                    <div className="section-kicker">AI Catalogue</div>
+                    <div className="section-kicker">Library Catalogue</div>
                     <h2 className="section-title">Live Rack Availability</h2>
                   </div>
                   <p className="section-desc">Search by title, subject, or RFID tag.</p>
@@ -1721,7 +1722,7 @@ export function App() {
                 </div>
                 <div className="brilliant-auth-card">
                   <div className="brilliant-brand-badge">
-                    <img src={logoSvg} alt="AI Library" />
+                    <img src={logoSvg} alt="YCP Library" />
                   </div>
                   <h2 className="brilliant-auth-title">Sign in</h2>
                   <p className="brilliant-auth-sub">Student RFID Library Portal</p>
@@ -1792,7 +1793,7 @@ export function App() {
                   </div>
 
                   <div className="brilliant-footer-note">
-                    YCP Smart RFID Library · CSE (2026–27) Student Card &amp; Alert Access
+                    YCP RFID Library · CSE (2026–27) Student Card &amp; Alert Access
                   </div>
                 </div>
               </section>
@@ -1805,7 +1806,7 @@ export function App() {
                         <span className="kept-brand-mark">
                           <Radio size={15} />
                         </span>
-                        <span className="kept-brand-name">AI Library</span>
+                        <span className="kept-brand-name">YCP Library</span>
                       </div>
                       <span className="kept-sidebar-badge">Student</span>
                     </div>
@@ -1910,9 +1911,8 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <Sparkles size={16} />
-                        <span>AI Book Picks</span>
+                        <span>Book Picks</span>
                       </span>
-                      <span className="kept-nav-pill blue">AI</span>
                     </button>
 
                     <div className="kept-sidebar-divider" />
@@ -1971,7 +1971,7 @@ export function App() {
                   <div className="kept-main">
                     <div className="kept-header-bar">
                       <div className="kept-breadcrumb">
-                        <span>AI Library</span>
+                        <span>YCP Library</span>
                         <span>&gt;</span>
                         <strong>
                           {studentTab === "allotments" && "My Allotments"}
@@ -1979,14 +1979,14 @@ export function App() {
                           {studentTab === "penalties" && "Penalties"}
                           {studentTab === "history" && "History"}
                           {studentTab === "profile" && "Student Profile & PFP"}
-                          {studentTab === "recommendations" && "AI Book Discovery"}
+                          {studentTab === "recommendations" && "Book Discovery"}
                           {studentTab === "alerts" && "Gmail Alerts & Consent"}
                         </strong>
                       </div>
                       <div className="kept-header-right">
                         <span className="kept-date-pill">
-                          <Cpu size={13} />
-                          {loggedStudent.rfidUid || loggedStudent.qrId}
+                          <GraduationCap size={13} />
+                          PRN {loggedStudent.enrolmentNo}
                         </span>
                       </div>
                     </div>
@@ -2009,6 +2009,14 @@ export function App() {
                             <Calendar size={14} />
                             Academic 2026–27
                           </span>
+                          <button
+                            type="button"
+                            className="brutal-btn mint"
+                            onClick={() => setShowStudentCardModal(true)}
+                          >
+                            <Eye size={14} />
+                            <span>Student Card</span>
+                          </button>
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
@@ -2440,22 +2448,15 @@ export function App() {
                               {profileDraft.studyModePref || "Morning Quiet Zone"}
                             </div>
 
-                            <div className="pfp-upload-row" style={{ gap: 10 }}>
+                            <div className="pfp-upload-row">
                               <button
                                 type="button"
-                                className="kept-mini-btn"
-                                style={{
-                                  background: "#2563eb",
-                                  color: "#ffffff",
-                                  borderColor: "#2563eb",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: 6,
-                                }}
+                                className="kept-primary-black-btn inline"
+                                style={{ height: 34, fontSize: "0.78rem" }}
                                 onClick={() => setAvatarPickerTarget("student-profile")}
                               >
                                 <Sparkles size={13} />
-                                <span>Choose Avatar (PFP Gallery)</span>
+                                <span>Choose Avatar</span>
                               </button>
                               <label className="pfp-upload-label">
                                 <Camera size={13} />
@@ -2467,6 +2468,15 @@ export function App() {
                                   onChange={handlePfpFileChange}
                                 />
                               </label>
+                              <button
+                                type="button"
+                                className="brutal-btn mint"
+                                style={{ height: 34, padding: "0 12px", fontSize: "0.78rem" }}
+                                onClick={() => setShowStudentCardModal(true)}
+                              >
+                                <Eye size={13} />
+                                <span>View Student Card</span>
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -2890,7 +2900,7 @@ export function App() {
                               <div className="book-pick-author">by {book.author}</div>
                               <p className="book-pick-summary">{book.summary}</p>
                               <div className="book-pick-match-row tabular-nums">
-                                <span>AI Match {book.demandScore}%</span>
+                                <span>Match {book.demandScore}%</span>
                                 <div className="book-pick-bar">
                                   <span style={{ width: `${book.demandScore}%` }} />
                                 </div>
@@ -3098,7 +3108,7 @@ export function App() {
                 </div>
                 <div className="brilliant-auth-card">
                   <div className="brilliant-brand-badge">
-                    <img src={logoSvg} alt="AI Library Admin" />
+                    <img src={logoSvg} alt="YCP Library Admin" />
                   </div>
                   <h2 className="brilliant-auth-title">Admin sign in</h2>
                   <p className="brilliant-auth-sub">Head Librarian Console Access</p>
@@ -3179,7 +3189,7 @@ export function App() {
                         <span className="kept-brand-mark">
                           <ShieldCheck size={15} />
                         </span>
-                        <span className="kept-brand-name">AI Library</span>
+                        <span className="kept-brand-name">YCP Library</span>
                       </div>
                       <span className="kept-sidebar-badge">Admin</span>
                     </div>
@@ -4054,7 +4064,7 @@ export function App() {
                             Register New Student / User Account
                           </h3>
                           <p className="kept-card-sub">
-                            Creates an active student account, assigns a personal RFID card (`RFID-STU-...`), and uses the last 4 digits of PRN as default passcode.
+                            Creates an active student account, links a library card, and uses the last 4 digits of PRN as default passcode.
                           </p>
                         </div>
                         <button
@@ -4192,7 +4202,7 @@ export function App() {
                           <input
                             id="new-stu-rfid"
                             className="text-box"
-                            placeholder="e.g. RFID-STU-0199"
+                            placeholder="Scan or enter card UID"
                             value={newStuRfid}
                             onChange={(e) => setNewStuRfid(e.target.value)}
                           />
@@ -4317,10 +4327,10 @@ export function App() {
                         }}
                       >
                         <div style={{ fontSize: "0.79rem", color: "#6b7280" }}>
-                          Assigned RFID UID preview:{" "}
+                          Assigned Card Preview:{" "}
                           <code className="font-mono" style={{ color: "#111315", fontWeight: 600 }}>
                             {newStuRfid.trim().toUpperCase() ||
-                              `RFID-STU-${(newStuEnrol.trim() || "XXXX").slice(-4)}`}
+                              (newStuEnrol.trim() ? `PRN-${newStuEnrol.trim()}` : "Auto-assigned")}
                           </code>
                         </div>
                         <button type="submit" className="kept-primary-black-btn inline">
@@ -4414,7 +4424,7 @@ export function App() {
                               <th>Student / PFP</th>
                               <th>Dept · Class · Div</th>
                               <th>Contact</th>
-                              <th>RFID Card UID</th>
+                              <th>PRN / Enrolment</th>
                               <th>Standing</th>
                               <th>Alert Perm</th>
                               <th>Actions</th>
@@ -4482,7 +4492,7 @@ export function App() {
                                       </div>
                                     </td>
                                     <td>
-                                      <code className="font-mono">{s.rfidUid || s.qrId}</code>
+                                      <code className="font-mono">{s.enrolmentNo}</code>
                                     </td>
                                     <td>
                                       <span
@@ -4571,7 +4581,7 @@ export function App() {
                                   <h3 className="brutal-name">{inspectedUser.name}</h3>
                                   <div className="brutal-chip-row">
                                     <span className="brutal-chip">
-                                      <Cpu size={12} /> {inspectedUser.rfidUid || inspectedUser.qrId}
+                                      <GraduationCap size={12} /> {inspectedUser.className || "TY"}-{inspectedUser.division || "A"}
                                     </span>
                                     <span className="brutal-chip amber">
                                       Roll {inspectedUser.rollNo}
@@ -4885,7 +4895,7 @@ export function App() {
                               >
                                 {students.map((s) => (
                                   <option key={s.enrolmentNo} value={s.rfidUid || s.qrId}>
-                                    {s.rfidUid || s.qrId} — {s.name}
+                                    {s.name} · PRN {s.enrolmentNo}
                                   </option>
                                 ))}
                               </select>
@@ -5389,7 +5399,7 @@ export function App() {
       {isLoggedInDashboard ? (
         <footer className="site-footer site-footer-compact">
           <div className="footer-compact-inner">
-            <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
+            <span>© 2026–27 YCP Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
             <span>Dept. of Computer Science · RFID + ESP32 Session Active</span>
           </div>
         </footer>
@@ -5402,10 +5412,10 @@ export function App() {
             <div>
               <div className="footer-brand">
                 <span className="footer-brand-mark">
-                  <img src={logoSvg} alt="AI Library Logo" className="brand-logo-img" />
+                  <img src={logoSvg} alt="YCP Library Logo" className="brand-logo-img" />
                 </span>
                 <span>
-                  AI <span style={{ color: "#52b788" }}>Library</span>
+                  YCP <span style={{ color: "#52b788" }}>Library</span>
                 </span>
               </div>
               <p className="footer-tagline">
@@ -5461,7 +5471,7 @@ export function App() {
                   <span>Gmail &amp; SMS 2-Day Alerts</span>
                 </li>
                 <li>
-                  <span>AI Demand Forecasting</span>
+                  <span>Demand &amp; Circulation Analytics</span>
                 </li>
               </ul>
             </div>
@@ -5486,7 +5496,7 @@ export function App() {
           </div>
 
           <div className="footer-bottom">
-            <span>© 2026–27 AI Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
+            <span>© 2026–27 YCP Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
           </div>
         </div>
         </footer>
@@ -5595,7 +5605,7 @@ export function App() {
                   </span>
                 </button>
               ) : (
-                <span>AI Demand Score: {selectedBook.demandScore}%</span>
+                <span>Demand Score: {selectedBook.demandScore}%</span>
               )}
             </div>
           </div>
@@ -5634,6 +5644,135 @@ export function App() {
           />
         </Suspense>
       )}
+
+      {showStudentCardModal && loggedStudent && (() => {
+        const cardStudent = profileDraft || loggedStudent;
+        return (
+          <div
+            className="admin-modal-backdrop"
+            onClick={() => setShowStudentCardModal(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Student ID Card"
+          >
+            <div className="brutal-student-card" onClick={(e) => e.stopPropagation()}>
+              <div className="brutal-card-topstrip">
+                <span>YCP Campus Library · Student Pass</span>
+                <span>Academic 2026–27</span>
+              </div>
+              <div className="brutal-card-banner">
+                <div className="brutal-identity-wrap">
+                  <img
+                    src={cardStudent.avatarUrl}
+                    alt={cardStudent.name}
+                    className="brutal-pfp-frame"
+                  />
+                  <div>
+                    <h3 className="brutal-name">{cardStudent.name}</h3>
+                    <div className="brutal-chip-row">
+                      <span className="brutal-chip">
+                        <GraduationCap size={12} /> {cardStudent.className || "TY"}-
+                        {cardStudent.division || "B"}
+                      </span>
+                      <span className="brutal-chip amber">Roll {cardStudent.rollNo}</span>
+                      <span className="brutal-chip pink">{cardStudent.role}</span>
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="brutal-btn"
+                  onClick={() => setShowStudentCardModal(false)}
+                  aria-label="Close student card"
+                >
+                  <X size={15} /> Close
+                </button>
+              </div>
+
+              <div className="brutal-card-body">
+                <div className="brutal-tiles-grid">
+                  <div className="brutal-tile brutal-tile-yellow">
+                    <div className="brutal-tile-label">University PRN / Enrolment</div>
+                    <div className="brutal-tile-value font-mono">{cardStudent.enrolmentNo}</div>
+                    <div className="brutal-tile-sub">
+                      {cardStudent.college || "YCP College of Engineering"}
+                    </div>
+                  </div>
+
+                  <div className="brutal-tile brutal-tile-lavender">
+                    <div className="brutal-tile-label">Department</div>
+                    <div className="brutal-tile-value">{cardStudent.department}</div>
+                    <div className="brutal-tile-sub">
+                      Batch {cardStudent.graduationYear || "2027"}
+                    </div>
+                  </div>
+
+                  <div className="brutal-tile brutal-tile-mint">
+                    <div className="brutal-tile-label">Academic Year &amp; Term</div>
+                    <div className="brutal-tile-value">
+                      {cardStudent.year || "Third Year"} · {cardStudent.semester || "Semester 6"}
+                    </div>
+                    <div className="brutal-tile-sub">
+                      Pref: {cardStudent.studyModePref || "Morning Quiet Zone"}
+                    </div>
+                  </div>
+
+                  <div className="brutal-tile brutal-tile-sky">
+                    <div className="brutal-tile-label">Contact &amp; Alert Channels</div>
+                    <div className="brutal-tile-value" style={{ fontSize: "0.84rem" }}>
+                      {cardStudent.email || "Not set"}
+                    </div>
+                    <div className="brutal-tile-sub">{cardStudent.phone || "No phone"}</div>
+                  </div>
+
+                  <div className="brutal-tile brutal-tile-peach">
+                    <div className="brutal-tile-label">CGPA &amp; Reading Streak</div>
+                    <div className="brutal-tile-value">
+                      CGPA {cardStudent.cgpa || "8.5"} · {cardStudent.readinessScore ?? 88}% Ready
+                    </div>
+                    <div className="brutal-tile-sub">
+                      {cardStudent.streakDays ?? 14} day streak · {cardStudent.points ?? 420} pts
+                    </div>
+                  </div>
+
+                  <div className="brutal-tile brutal-tile-rose">
+                    <div className="brutal-tile-label">Library Account &amp; Alerts</div>
+                    <div className="brutal-tile-value">
+                      {cardStudent.status || "Active"} · Alerts:{" "}
+                      {cardStudent.alertPermission || "Verified"}
+                    </div>
+                    <div className="brutal-tile-sub">
+                      {allotments.length} allotments · {transactions.length} transactions
+                    </div>
+                  </div>
+                </div>
+
+                <div className="brutal-card-footer">
+                  <button
+                    type="button"
+                    className="brutal-btn blue"
+                    onClick={() => {
+                      setShowStudentCardModal(false);
+                      setAvatarPickerTarget("student-profile");
+                    }}
+                  >
+                    <Sparkles size={14} />
+                    <span>Change PFP</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="brutal-btn"
+                    onClick={() => setShowStudentCardModal(false)}
+                  >
+                    <X size={14} />
+                    <span>Close</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

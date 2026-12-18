@@ -366,8 +366,7 @@ export function AdminIntakePopupModal({
               >
                 {filteredStudents.map((s) => (
                   <option key={s.enrolmentNo} value={s.enrolmentNo}>
-                    {s.name} · Roll {s.rollNo} · {s.className || "TY"}-{s.division || "A"} ·{" "}
-                    {s.rfidUid || s.qrId}
+                    {s.name} · Roll {s.rollNo} · {s.className || "TY"}-{s.division || "A"}
                   </option>
                 ))}
               </select>
