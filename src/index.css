@@ -185,7 +185,7 @@ select {
 }
 
 .text-shimmer-cobalt {
-  background: linear-gradient(135deg, #1d4ed8 0%, #3772ff 30%, #0284c7 60%, #38bdf8 85%, #1d4ed8 100%);
+  background: linear-gradient(135deg, #132438 0%, #2d6a4f 32%, #3d5f84 62%, #2d6a4f 85%, #132438 100%);
   background-size: 240% auto;
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;

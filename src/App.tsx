@@ -40,13 +40,13 @@ import {
   X,
 } from "lucide-react";
 import { ShelfPlanter } from "./components/ShelfPlanter";
+import { HangingLamps } from "./components/HangingLamps";
 import { KeptActivityChart, KeptTickMeter } from "./components/KeptDashboardWidgets";
 import { BookQrModal, FaceLockModal, QrScannerModal } from "./components/QrAndFaceModals";
 import type { LiquidGLLens } from "./lib/liquidGL";
 import logoSvg from "./assets/logo.svg";
 import {
   ArchitectureFlow,
-  AvatarCircles,
   BorderBeam,
   FloatingPolygonsBackground,
   InteractiveHoverButton,
@@ -55,7 +55,7 @@ import {
   ShimmerButton,
 } from "./components/MagicUI";
 import type { ArchitectureLayer } from "./components/MagicUI";
-import { FACULTY_MENTORS, LIBRARY_BOOKS, PROJECT_TEAM } from "./data/books";
+import { LIBRARY_BOOKS, PROJECT_TEAM } from "./data/books";
 import type {
   AdminAlertRecord,
   AllotmentRecord,
@@ -305,6 +305,8 @@ export function App() {
   const [faceModalMode, setFaceModalMode] = useState<
     "enroll-student" | "enroll-admin" | "verify-student" | "verify-admin" | null
   >(null);
+  const [leftLampOn, setLeftLampOn] = useState(true);
+  const [rightLampOn, setRightLampOn] = useState(true);
 
   // Admin Portal state
   const [adminTab, setAdminTab] = useState<AdminTab>("dashboard");
@@ -1756,10 +1758,11 @@ export function App() {
             }}
           >
             <span className="brand-mark">
-              <img src={logoSvg} alt="YCP Library Logo" className="brand-logo-img" />
+              <img src={logoSvg} alt="Smart Library Logo" className="brand-logo-img" />
             </span>
             <span>
-              YCP <span className="brand-accent">Library</span>
+              <span style={{ color: "#ea580c" }}>Smart</span>{" "}
+              <span style={{ color: "#2563eb" }}>Library</span>
             </span>
           </a>
 
@@ -1810,18 +1813,48 @@ export function App() {
             </InteractiveHoverButton>
           )}
         </div>
+        {view === "overview" && (
+          <HangingLamps
+            leftOn={leftLampOn}
+            rightOn={rightLampOn}
+            onToggleLeft={() => setLeftLampOn((v) => !v)}
+            onToggleRight={() => setRightLampOn((v) => !v)}
+          />
+        )}
       </header>
 
       <main id="top" style={{ flex: 1 }}>
         {/* ══════════════════════ SHELL A: PUBLIC OVERVIEW ══════════════════════ */}
         {view === "overview" && (
           <>
-            <section className="hero" id="shelf">
-              <div className="container">
+            <section
+              className={`hero hero-library-wall ${leftLampOn ? "lamp-left-lit" : ""} ${
+                rightLampOn ? "lamp-right-lit" : ""
+              }`}
+              id="shelf"
+            >
+              <div className="library-back-wall" aria-hidden="true">
+                <div className="wall-moulding-grid">
+                  <span className="wall-panel wall-panel-books">
+                    <span className="wall-recessed-shelf" style={{ top: "28%" }} />
+                    <span className="wall-recessed-shelf" style={{ top: "56%" }} />
+                  </span>
+                  <span className="wall-panel wall-panel-arch" />
+                  <span className="wall-panel wall-panel-books">
+                    <span className="wall-recessed-shelf" style={{ top: "28%" }} />
+                    <span className="wall-recessed-shelf" style={{ top: "56%" }} />
+                  </span>
+                </div>
+                <div className="wall-light-wash wall-light-wash-left" />
+                <div className="wall-light-wash wall-light-wash-right" />
+                <div className="wall-wainscot" />
+                <div className="library-floor-surface" />
+              </div>
+              <div className="container" style={{ position: "relative", zIndex: 2 }}>
                 <div className="hero-top">
                   <h1 className="hero-title">
-                    YCP <span style={{ color: "#e63946" }}>RFID</span>{" "}
-                    <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
+                    <span style={{ color: "#ea580c" }}>Smart</span>{" "}
+                    <span style={{ color: "#2563eb", fontStyle: "italic" }}>
                       Library
                     </span>
                     .
@@ -1848,6 +1881,12 @@ export function App() {
                 </div>
 
                 <div className="shelf-stage">
+                  <div className="hero-bookshelf-ledge" aria-hidden="true">
+                    <div className="bookshelf-top-plane" />
+                    <div className="bookshelf-front-edge" />
+                    <span className="bookshelf-bracket bookshelf-bracket-left" />
+                    <span className="bookshelf-bracket bookshelf-bracket-right" />
+                  </div>
                   <ShelfPlanter side="left" />
                   <Suspense fallback={<div className="shelf-loading" aria-hidden="true" />}>
                     <BookshelfCoverFlip
@@ -1876,12 +1915,12 @@ export function App() {
                   <ShelfPlanter side="right" />
                 </div>
 
-                <div className="metrics-strip liquid-gl-pane tabular-nums">
+                <div className="metrics-strip tabular-nums">
                   <div className="metric-item">
                     <div className="metric-value">
                       <NumberTicker value={books.length} />
                     </div>
-                    <div className="metric-label">RFID-tagged library volumes</div>
+                    <div className="metric-label">QR-tagged library volumes</div>
                   </div>
                   <div className="metric-item">
                     <div className="metric-value">
@@ -1913,15 +1952,15 @@ export function App() {
                     <div className="section-kicker">Library Catalogue</div>
                     <h2 className="section-title">Live Rack Availability</h2>
                   </div>
-                  <p className="section-desc">Search by title, subject, or RFID tag.</p>
+                  <p className="section-desc">Search by title, subject, or QR code.</p>
                 </div>
 
-                <div className="search-bar liquid-gl-pane" style={{ padding: 8, borderRadius: 16 }}>
+                <div className="search-bar" style={{ padding: 8, borderRadius: 16 }}>
                   <div className="search-input-wrap">
                     <Search size={16} color="var(--dusk-300)" />
                     <input
                       type="text"
-                      placeholder="Search books, authors, or E280 RFID tag..."
+                      placeholder="Search books, authors, or QR code..."
                       aria-label="Smart book search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
@@ -2005,56 +2044,128 @@ export function App() {
               </div>
             </section>
 
-            {/* ── Team Credits (Public Safe View) ── */}
-            <section className="section" id="team">
+            {/* ── Standard Library Zones, Rules & Services ── */}
+            <section className="section" id="services">
               <div className="container">
                 <div className="section-head">
                   <div>
-                    <div className="section-kicker">
-                      Yashwantrao Chavan Polytechnic, Ichalkaranji
-                    </div>
-                    <h2 className="section-title">CSE Final Year Project Team</h2>
+                    <div className="section-kicker">Campus Library Guide</div>
+                    <h2 className="section-title">Reading Zones, Hours &amp; Services</h2>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                    <AvatarCircles
-                      avatars={PROJECT_TEAM.map((m) => ({ imageUrl: m.avatarUrl, name: m.name }))}
-                      extraCount={FACULTY_MENTORS.length}
-                    />
-                    <span style={{ fontSize: "0.84rem", color: "var(--dusk-300)" }}>
-                      4 Students · 3 Mentors
-                    </span>
-                  </div>
+                  <span style={{ fontSize: "0.86rem", color: "var(--dusk-300)", fontWeight: 600 }}>
+                    Mon – Sat · 8:00 AM – 8:00 PM
+                  </span>
                 </div>
 
                 <div className="team-grid">
-                  {PROJECT_TEAM.map((member) => (
-                    <MagicCard key={member.enrolmentNo}>
-                      <div className="team-card-body">
-                        <div className="team-pfp-row">
-                          <img src={member.avatarUrl} alt={member.name} className="team-pfp" />
-                          <div>
-                            <div className="team-roll">{member.department}</div>
-                            <h3 className="team-name">{member.name}</h3>
-                          </div>
+                  <MagicCard>
+                    <div className="team-card-body">
+                      <div className="team-pfp-row">
+                        <span className="kept-icon-badge blue">
+                          <BookOpen size={16} />
+                        </span>
+                        <div>
+                          <div className="team-roll">Quiet Study Wing</div>
+                          <h3 className="team-name">Reading Hall</h3>
                         </div>
-                        <span className="team-role-badge">{member.role}</span>
                       </div>
-                    </MagicCard>
-                  ))}
+                      <p style={{ margin: "10px 0 12px", fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                        Silent individual reading desks, power sockets, and campus Wi-Fi across reading bays.
+                      </p>
+                      <span className="team-role-badge">Ground &amp; First Floor</span>
+                    </div>
+                  </MagicCard>
+
+                  <MagicCard>
+                    <div className="team-card-body">
+                      <div className="team-pfp-row">
+                        <span className="kept-icon-badge green">
+                          <QrCode size={16} />
+                        </span>
+                        <div>
+                          <div className="team-roll">Counter Service</div>
+                          <h3 className="team-name">QR Issue &amp; Return</h3>
+                        </div>
+                      </div>
+                      <p style={{ margin: "10px 0 12px", fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                        Scan book QR labels for fast allotment, counter handover, and automated return logs.
+                      </p>
+                      <span className="team-role-badge">Circulation Desk</span>
+                    </div>
+                  </MagicCard>
+
+                  <MagicCard>
+                    <div className="team-card-body">
+                      <div className="team-pfp-row">
+                        <span className="kept-icon-badge amber">
+                          <Clock size={16} />
+                        </span>
+                        <div>
+                          <div className="team-roll">Borrowing Policy</div>
+                          <h3 className="team-name">Loans &amp; Renewals</h3>
+                        </div>
+                      </div>
+                      <p style={{ margin: "10px 0 12px", fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                        Borrow up to {settings.issueLimit} books for {settings.loanDays} days with{" "}
+                        {settings.leadDays}-day advance due-date reminders.
+                      </p>
+                      <span className="team-role-badge">₹{settings.penaltyRate}/day overdue</span>
+                    </div>
+                  </MagicCard>
+
+                  <MagicCard>
+                    <div className="team-card-body">
+                      <div className="team-pfp-row">
+                        <span className="kept-icon-badge blue">
+                          <GraduationCap size={16} />
+                        </span>
+                        <div>
+                          <div className="team-roll">Academic Archive</div>
+                          <h3 className="team-name">Reference &amp; Journals</h3>
+                        </div>
+                      </div>
+                      <p style={{ margin: "10px 0 12px", fontSize: "0.82rem", color: "var(--dusk-300)" }}>
+                        Curated textbooks, university question banks, IEEE periodicals, and lab manuals by rack.
+                      </p>
+                      <span className="team-role-badge">Racks A1 – E4</span>
+                    </div>
+                  </MagicCard>
                 </div>
 
                 <div className="mentors-strip">
-                  {FACULTY_MENTORS.map((mentor) => (
-                    <div className="mentor-card" key={mentor.name}>
-                      <img src={mentor.avatarUrl} alt={mentor.name} className="mentor-pfp" />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{mentor.name}</div>
-                        <div style={{ fontSize: "0.8rem", color: "var(--dusk-300)" }}>
-                          {mentor.role}
-                        </div>
+                  <div className="mentor-card">
+                    <span className="kept-icon-badge blue">
+                      <QrCode size={16} />
+                    </span>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>Central Circulation Desk</div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--dusk-300)" }}>
+                        Book QR checkout, returns &amp; clearance
                       </div>
                     </div>
-                  ))}
+                  </div>
+                  <div className="mentor-card">
+                    <span className="kept-icon-badge green">
+                      <ScanFace size={16} />
+                    </span>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>Face Lock Portal Access</div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--dusk-300)" }}>
+                        Quick biometric sign-in &amp; student ID card
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mentor-card">
+                    <span className="kept-icon-badge amber">
+                      <Bell size={16} />
+                    </span>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>Due-Date Notifications</div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--dusk-300)" }}>
+                        Automated email &amp; SMS return alerts
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </section>
@@ -2068,13 +2179,12 @@ export function App() {
                     <div className="section-kicker">Launch Campus Library</div>
                     <h2 className="launch-title">
                       Ready to explore with instant{" "}
-                      <span className="text-shimmer-cobalt" style={{ fontStyle: "italic" }}>
-                        RFID Access
-                      </span>
+                      <span style={{ color: "#ea580c", fontStyle: "italic" }}>Smart</span>{" "}
+                      <span style={{ color: "#2563eb", fontStyle: "italic" }}>Access</span>
                       ?
                     </h2>
                     <p className="launch-desc">
-                      Sign in with your Student RFID or Enrolment ID to consent to allotments, pick
+                      Sign in with Face Lock or your Enrolment ID to consent to allotments, pick
                       your counter pickup slot, and track due dates.
                     </p>
                   </div>
@@ -2187,7 +2297,7 @@ export function App() {
                   </div>
 
                   <div className="brilliant-footer-note">
-                    YCP RFID Library · CSE (2026–27) Student Card &amp; Alert Access
+                    Smart Library · CSE (2026–27) Student Card &amp; Alert Access
                   </div>
                 </div>
               </section>
