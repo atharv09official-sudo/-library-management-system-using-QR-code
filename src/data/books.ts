@@ -68,6 +68,7 @@ export interface StudentMember {
   points?: number;
   status?: "Active" | "Detained" | "Archived";
   alertPermission?: "Verified" | "Pending" | "Revoked";
+  faceEnabled?: boolean;
   badges?: { title: string; level: string }[];
 }
 
@@ -122,7 +123,7 @@ export interface PenaltyRecord {
   book_title: string;
   days_overdue: number;
   amount: number;
-  status: "Unpaid" | "Paid";
+  status: "Unpaid" | "Paid" | "Waived";
   created_at: string;
   paid_at: string;
 }
@@ -455,7 +456,7 @@ export const LIBRARY_BOOKS: BookEdition[] = [
     availableCopies: 6,
     demandScore: 93,
     summary:
-      "RESTful APIs, SQLite/MySQL integration, RFID ESP32 hardware polling, and SMTP background scheduling.",
+      "RESTful APIs, SQLite/MySQL integration, QR code library workflows, and SMTP background scheduling.",
     spineColor: "#243B32",
     textColor: "#F4EFE6",
     coverColor: "#2B463B",
@@ -605,7 +606,7 @@ export const LIBRARY_BOOKS: BookEdition[] = [
     availableCopies: 6,
     demandScore: 86,
     summary:
-      "Boolean algebra, combinational circuits, sequential registers, and ESP32 microcontroller architecture.",
+      "Boolean algebra, combinational circuits, sequential registers, and microcontroller architecture.",
     spineColor: "#2E3548",
     textColor: "#F5F2EB",
     coverColor: "#363F56",

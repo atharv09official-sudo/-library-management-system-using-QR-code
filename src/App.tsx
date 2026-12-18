@@ -14,7 +14,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Cpu,
   Download,
   Eye,
   EyeOff,
@@ -24,10 +23,12 @@ import {
   Mail,
   MessageSquare,
   Plus,
+  QrCode,
   Radio,
   RefreshCw,
   Rocket,
   Save,
+  ScanFace,
   Search,
   Settings,
   ShieldCheck,
@@ -40,6 +41,7 @@ import {
 } from "lucide-react";
 import { ShelfPlanter } from "./components/ShelfPlanter";
 import { KeptActivityChart, KeptTickMeter } from "./components/KeptDashboardWidgets";
+import { BookQrModal, FaceLockModal, QrScannerModal } from "./components/QrAndFaceModals";
 import type { LiquidGLLens } from "./lib/liquidGL";
 import logoSvg from "./assets/logo.svg";
 import {
@@ -109,11 +111,8 @@ type AdminTab =
   | "allotments"
   | "books"
   | "students"
-  | "create-user"
-  | "transactions"
-  | "penalties"
-  | "settings"
-  | "device-log";
+  | "ledger"
+  | "system";
 
 interface ReminderSettingsState {
   loanDays: number;
@@ -122,6 +121,9 @@ interface ReminderSettingsState {
   consentTimeoutHours: number;
   leadDays: number;
   deviceApiKey: string;
+  allowSelfSecure?: boolean;
+  maintenanceMode?: boolean;
+  adminFaceEnabled?: boolean;
   gmail: {
     enabled: boolean;
     senderEmail: string;
@@ -145,7 +147,10 @@ const DEFAULT_SETTINGS: ReminderSettingsState = {
   issueLimit: 3,
   consentTimeoutHours: 24,
   leadDays: 2,
-  deviceApiKey: "ESP32-LIB-2026",
+  deviceApiKey: "QR-WEB",
+  allowSelfSecure: true,
+  maintenanceMode: false,
+  adminFaceEnabled: false,
   gmail: {
     enabled: true,
     senderEmail: "ycp.library.alerts@gmail.com",
@@ -166,31 +171,31 @@ const DEFAULT_SETTINGS: ReminderSettingsState = {
 const ARCHITECTURE_LAYERS: ArchitectureLayer[] = [
   {
     num: "01",
-    title: "ESP32 + RFID Reader",
-    tech: "MFRC522 + OLED",
-    desc: "Hardware ESP32 node scans book & student RFID tags and dispatches POST /api/rfid/scan with device_key.",
-    signal: "ESP32 → POST /api/rfid/scan {mode: intake|handover|return}",
+    title: "Camera QR Scanner",
+    tech: "jsQR + QR Labels",
+    desc: "Librarian scans book QR labels via camera or quick selector and dispatches POST /api/qr/scan for intake, handover, or return.",
+    signal: "QR → POST /api/qr/scan {mode: intake|handover|return}",
   },
   {
     num: "02",
-    title: "Admin Allotment & Checks",
-    tech: "Python Flask API",
-    desc: "Triggers live Admin popup to filter dept/class/div, check penalties & issue limit (3), and allot books.",
-    signal: "STATE → Available -> Allotted (24h consent window)",
+    title: "Face Lock & Allotment",
+    tech: "Biometric + Flask",
+    desc: "Students and Admin unlock with webcam Face Lock; Admin filters dept/class/div, checks fines, and allots books.",
+    signal: "FACE + QR → Available -> Allotted (24h consent window)",
   },
   {
     num: "03",
     title: "Student Consent & Scheduler",
     tech: "Consent + SMTP Cron",
     desc: "Student selects pickup slot & accepts ₹10/day terms; expires unconfirmed allotments after 24h & sends 2d reminders.",
-    signal: "CONSENT → Consented -> Counter RFID Handover -> Issued",
+    signal: "CONSENT → Consented -> QR Handover -> Issued",
   },
   {
     num: "04",
     title: "SQLite Relational DB",
     tech: "SQLite / MySQL Ready",
-    desc: "Persists students, books (rfid_uid), allotments, transactions, penalties, settings, and ESP32 device_log.",
-    signal: "DB → COMMIT allotments, penalties & device_log",
+    desc: "Persists students, face descriptors, books (qr_code), allotments, transactions, penalties, settings, and QR scan logs.",
+    signal: "DB → COMMIT allotments, penalties & qr_logs",
   },
   {
     num: "05",
@@ -269,7 +274,7 @@ export function App() {
   const [showAdminPass, setShowAdminPass] = useState(false);
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
 
-  // RFID Allotment, Transaction, Penalty & ESP32 Device state
+  // Allotment, Transaction, Penalty & QR Scan Log state
   const [allotments, setAllotments] = useState<AllotmentRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [penalties, setPenalties] = useState<PenaltyRecord[]>([]);
@@ -287,17 +292,34 @@ export function App() {
     message?: string;
   } | null>(null);
 
-  // ESP32 Hardware Simulator Controls
-  const [espUid, setEspUid] = useState(LIBRARY_BOOKS[0].rfidUid || LIBRARY_BOOKS[0].qrCode);
-  const [espStudentUid, setEspStudentUid] = useState(
+  // QR Code Scanner & Face Lock Controls
+  const [qrScanCode, setQrScanCode] = useState(LIBRARY_BOOKS[0].qrCode || LIBRARY_BOOKS[0].rfidUid || "");
+  const [qrScanStudentUid, setQrScanStudentUid] = useState(
     PROJECT_TEAM[3].rfidUid || PROJECT_TEAM[3].qrId
   );
-  const [espMode, setEspMode] = useState<"intake" | "handover" | "return">("intake");
-  const [espOverdueDays, setEspOverdueDays] = useState(0);
-  const [espBusy, setEspBusy] = useState(false);
+  const [qrScanMode, setQrScanMode] = useState<"intake" | "handover" | "return">("intake");
+  const [qrOverdueDays, setQrOverdueDays] = useState(0);
+  const [qrScanBusy, setQrScanBusy] = useState(false);
+  const [showQrScannerModal, setShowQrScannerModal] = useState(false);
+  const [qrLabelBook, setQrLabelBook] = useState<BookEdition | null>(null);
+  const [faceModalMode, setFaceModalMode] = useState<
+    "enroll-student" | "enroll-admin" | "verify-student" | "verify-admin" | null
+  >(null);
 
   // Admin Portal state
   const [adminTab, setAdminTab] = useState<AdminTab>("dashboard");
+  const [ledgerView, setLedgerView] = useState<"penalties" | "transactions">("penalties");
+  const [systemView, setSystemView] = useState<"policy" | "hardware" | "alerts">("policy");
+  const [showAddBookForm, setShowAddBookForm] = useState(false);
+  const [showAddStudentForm, setShowAddStudentForm] = useState(false);
+  const [showAddFineForm, setShowAddFineForm] = useState(false);
+  const [editingBook, setEditingBook] = useState<BookEdition | null>(null);
+  const [editingStudent, setEditingStudent] = useState<StudentMember | null>(null);
+  const [pinResetTarget, setPinResetTarget] = useState<StudentMember | null>(null);
+  const [newPinValue, setNewPinValue] = useState("");
+  const [fineStudentEnrol, setFineStudentEnrol] = useState("");
+  const [fineReason, setFineReason] = useState("Damaged / Late Library Fee");
+  const [fineAmount, setFineAmount] = useState<number>(20);
   const [inspectedUser, setInspectedUser] = useState<StudentMember | null>(null);
   const [showStudentCardModal, setShowStudentCardModal] = useState(false);
   const [userFilter, setUserFilter] = useState<"All" | "Active" | "Detained" | "Pending">("All");
@@ -597,16 +619,16 @@ export function App() {
     }
   };
 
-  // Real-time SSE listener for ESP32 scans & allotment state changes
+  // Real-time SSE listener for QR scans & allotment state changes
   useEffect(() => {
     if (!authToken || authToken.startsWith("local-") || typeof EventSource === "undefined") return;
     const es = new EventSource(apiUrl("/api/events"));
-    const onRfidScan = (ev: MessageEvent) => {
+    const onQrScanEvent = (ev: MessageEvent) => {
       try {
         const payload = JSON.parse(ev.data);
         if (authRole === "admin" && payload.mode === "intake") {
           setIntakePopupScan({
-            uid: payload.uid,
+            uid: payload.qrCode || payload.uid,
             known: Boolean(payload.known),
             book: payload.book || null,
             message: payload.message,
@@ -621,10 +643,10 @@ export function App() {
       if (authRole === "admin") void refreshAdminState();
       if (authRole === "student") void refreshStudentDashboard();
     };
-    es.addEventListener("rfid_scan", onRfidScan);
+    es.addEventListener("qr_scan", onQrScanEvent);
     es.addEventListener("allotment_updated", onAllotmentUpdated);
     return () => {
-      es.removeEventListener("rfid_scan", onRfidScan);
+      es.removeEventListener("qr_scan", onQrScanEvent);
       es.removeEventListener("allotment_updated", onAllotmentUpdated);
       es.close();
     };
@@ -815,39 +837,44 @@ export function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleEsp32Scan = async (override?: {
-    uid?: string;
+  const handleQrScan = async (override?: {
+    qrCode?: string;
     mode?: "intake" | "handover" | "return";
     studentUid?: string;
+    studentEnrolmentNo?: string;
     overdueDays?: number;
   }) => {
-    const uid = (override?.uid ?? espUid).trim().toUpperCase();
-    const mode = override?.mode ?? espMode;
-    const studentUid = (override?.studentUid ?? espStudentUid).trim().toUpperCase();
-    const overdueDays = override?.overdueDays ?? espOverdueDays;
-    if (!uid) return;
-    setEspBusy(true);
+    const qrCode = (override?.qrCode ?? qrScanCode).trim().toUpperCase();
+    const mode = override?.mode ?? qrScanMode;
+    const studentUid = (override?.studentUid ?? qrScanStudentUid).trim().toUpperCase();
+    const overdueDays = override?.overdueDays ?? qrOverdueDays;
+    if (!qrCode) return;
+    setQrScanBusy(true);
     setAdminMsg(null);
     try {
-      const res = await apiFetch("/api/rfid/scan", {
+      const res = await apiFetch("/api/qr/scan", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({
-          device_key: settings.deviceApiKey || "ESP32-LIB-2026",
-          uid,
+          qrCode,
           mode,
-          ...(mode === "handover" ? { student_uid: studentUid } : {}),
+          ...(mode === "handover"
+            ? {
+                studentUid,
+                studentEnrolmentNo: override?.studentEnrolmentNo,
+              }
+            : {}),
           ...(mode === "return" && overdueDays > 0 ? { overdue_days: overdueDays } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setAdminMsg({ text: data?.error || "ESP32 scan rejected.", isError: true });
+        setAdminMsg({ text: data?.error || "QR scan rejected.", isError: true });
       } else {
-        setAdminMsg({ text: data.message || `ESP32 ${mode} processed (${uid}).` });
+        setAdminMsg({ text: data.message || `QR ${mode} processed (${qrCode}).` });
         if (mode === "intake") {
           setIntakePopupScan({
-            uid: data.uid || uid,
+            uid: data.qrCode || data.uid || qrCode,
             known: Boolean(data.known),
             book: data.book || null,
             message: data.message,
@@ -856,9 +883,131 @@ export function App() {
         await refreshAdminState();
       }
     } catch {
-      setAdminMsg({ text: "Could not reach Flask ESP32 endpoint (/api/rfid/scan).", isError: true });
+      setAdminMsg({ text: "Could not reach QR scanner API (/api/qr/scan).", isError: true });
     } finally {
-      setEspBusy(false);
+      setQrScanBusy(false);
+    }
+  };
+
+  const handleFaceLockCapture = async (payload: {
+    descriptor: number[];
+    previewDataUrl: string;
+  }): Promise<{ ok: boolean; message?: string }> => {
+    if (!faceModalMode) return { ok: false, message: "Invalid Face Lock mode." };
+    try {
+      if (faceModalMode === "enroll-student") {
+        const res = await apiFetch("/api/student/face-lock", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ enabled: true, descriptor: payload.descriptor }),
+        });
+        const data = await res.json();
+        if (!res.ok) return { ok: false, message: data?.error || "Unable to enroll Face Lock." };
+        if (data.student) {
+          setLoggedStudent(data.student);
+          setProfileDraft(data.student);
+        }
+        setProfileMsg({ text: data.message || "Face Lock enabled for your account." });
+        return { ok: true, message: data.message };
+      }
+
+      if (faceModalMode === "enroll-admin") {
+        const res = await apiFetch("/api/admin/face-lock", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ enabled: true, descriptor: payload.descriptor }),
+        });
+        const data = await res.json();
+        if (!res.ok) return { ok: false, message: data?.error || "Unable to enroll Admin Face Lock." };
+        if (data.settings) setSettings(data.settings);
+        setAdminMsg({ text: data.message || "Admin Face Lock enrolled." });
+        return { ok: true, message: data.message };
+      }
+
+      if (faceModalMode === "verify-student") {
+        const res = await apiFetch("/api/auth/face-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role: "student",
+            identifier: stuIdentifier.trim(),
+            descriptor: payload.descriptor,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          return { ok: false, message: data?.error || "Face not recognized." };
+        }
+        setAuthToken(data.token);
+        setAuthRole("student");
+        setLoggedStudent(data.user);
+        setProfileDraft(data.user);
+        setStuLoginError(null);
+        setStudentTab("allotments");
+        await refreshStudentDashboard(data.token);
+        return { ok: true, message: `Welcome back, ${data.user.name}!` };
+      }
+
+      const res = await apiFetch("/api/auth/face-login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          role: "admin",
+          descriptor: payload.descriptor,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        return { ok: false, message: data?.error || "Admin face not recognized." };
+      }
+      setAuthToken(data.token);
+      setAuthRole("admin");
+      setAdminLoginError(null);
+      await refreshAdminState(data.token);
+      return { ok: true, message: "Admin Face Lock unlocked." };
+    } catch {
+      return { ok: false, message: "Backend server unreachable for Face Lock." };
+    }
+  };
+
+  const handleDisableStudentFaceLock = async (enrolmentNo?: string) => {
+    try {
+      const res = await apiFetch("/api/student/face-lock", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: false, enrolmentNo }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        if (enrolmentNo) {
+          if (Array.isArray(data.students)) setStudents(data.students);
+          setAdminMsg({ text: data.message || "Student Face Lock reset." });
+        } else if (data.student) {
+          setLoggedStudent(data.student);
+          setProfileDraft(data.student);
+          setProfileMsg({ text: data.message || "Face Lock disabled." });
+        }
+      }
+    } catch {
+      if (enrolmentNo) setAdminMsg({ text: "Failed to reset student Face Lock.", isError: true });
+      else setProfileMsg({ text: "Failed to disable Face Lock.", isError: true });
+    }
+  };
+
+  const handleDisableAdminFaceLock = async () => {
+    try {
+      const res = await apiFetch("/api/admin/face-lock", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ enabled: false }),
+      });
+      const data = await res.json();
+      if (res.ok && data.settings) {
+        setSettings(data.settings);
+        setAdminMsg({ text: data.message || "Admin Face Lock disabled." });
+      }
+    } catch {
+      setAdminMsg({ text: "Failed to disable Admin Face Lock.", isError: true });
     }
   };
 
@@ -1009,6 +1158,242 @@ export function App() {
       // Fallback
     }
     setPenalties((prev) => prev.map((p) => (p.id === id ? { ...p, status: "Paid" } : p)));
+  };
+
+  const handleWaivePenalty = async (id: string) => {
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/penalties/waive", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ id }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.penalties)) {
+        setPenalties(data.penalties);
+        setAdminMsg({ text: data.message || "Penalty waived." });
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    setPenalties((prev) => prev.map((p) => (p.id === id ? { ...p, status: "Waived" } : p)));
+  };
+
+  const handleCreateManualFine = async (e: FormEvent) => {
+    e.preventDefault();
+    const target = fineStudentEnrol || students[0]?.enrolmentNo;
+    if (!target) return;
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/penalties/create", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          enrolmentNo: target,
+          bookTitle: fineReason.trim() || "Manual Fine",
+          amount: Math.max(1, Number(fineAmount) || 10),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.penalties)) {
+        setPenalties(data.penalties);
+        setAdminMsg({ text: data.message || "Fine issued." });
+        setShowAddFineForm(false);
+        return;
+      }
+      setAdminMsg({ text: data?.error || "Unable to issue fine.", isError: true });
+    } catch {
+      setAdminMsg({ text: "Backend unreachable while issuing fine.", isError: true });
+    }
+  };
+
+  const handleAllotmentAction = async (
+    id: string,
+    action: "force_issue" | "extend" | "cancel"
+  ) => {
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/allotments/action", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ id, action, days: settings.loanDays }),
+      });
+      const data = await res.json();
+      setAdminMsg({ text: data?.message || data?.error || "Updated.", isError: !res.ok });
+      await refreshAdminState();
+    } catch {
+      setAdminMsg({ text: "Failed to update allotment.", isError: true });
+    }
+  };
+
+  const handleSaveBookEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingBook) return;
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch(`/api/admin/books/${encodeURIComponent(editingBook.id)}`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          qrCode: editingBook.qrCode || editingBook.rfidUid,
+          title: editingBook.title,
+          author: editingBook.author,
+          category: editingBook.category,
+          shelf: editingBook.shelf,
+          status: editingBook.status,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.books)) {
+        setBooks(withBookDefaults(data.books));
+        setAdminMsg({ text: data.message || "Book updated." });
+        setEditingBook(null);
+      } else {
+        setAdminMsg({ text: data?.error || "Update failed.", isError: true });
+      }
+    } catch {
+      setBooks((prev) =>
+        prev.map((b) => (b.id === editingBook.id ? editingBook : b))
+      );
+      setEditingBook(null);
+    }
+  };
+
+  const handleDeleteBook = async (book: BookEdition) => {
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch(`/api/admin/books/${encodeURIComponent(book.id)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.books)) {
+        setBooks(withBookDefaults(data.books));
+        setAdminMsg({ text: data.message || "Book removed." });
+      } else {
+        setAdminMsg({ text: data?.error || "Cannot remove book.", isError: true });
+      }
+    } catch {
+      setAdminMsg({ text: "Backend unreachable while deleting book.", isError: true });
+    }
+  };
+
+  const handleSaveStudentEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent) return;
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch(
+        `/api/admin/students/${encodeURIComponent(editingStudent.enrolmentNo)}`,
+        {
+          method: "PUT",
+          headers: authHeaders(),
+          body: JSON.stringify(editingStudent),
+        }
+      );
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.students)) {
+        setStudents(data.students);
+        setAdminMsg({ text: data.message || "Student updated." });
+        setEditingStudent(null);
+      } else {
+        setAdminMsg({ text: data?.error || "Failed to update student.", isError: true });
+      }
+    } catch {
+      setStudents((prev) =>
+        prev.map((s) => (s.enrolmentNo === editingStudent.enrolmentNo ? editingStudent : s))
+      );
+      setEditingStudent(null);
+    }
+  };
+
+  const handleResetStudentPin = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pinResetTarget) return;
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/students/reset-passcode", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          enrolmentNo: pinResetTarget.enrolmentNo,
+          passcode: newPinValue.trim(),
+        }),
+      });
+      const data = await res.json();
+      setAdminMsg({ text: data?.message || data?.error || "Passcode updated.", isError: !res.ok });
+      if (res.ok) {
+        setPinResetTarget(null);
+        setNewPinValue("");
+      }
+    } catch {
+      setAdminMsg({ text: "Failed to reset passcode.", isError: true });
+    }
+  };
+
+  const handleDeleteStudent = async (stu: StudentMember) => {
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch(`/api/admin/students/${encodeURIComponent(stu.enrolmentNo)}`, {
+        method: "DELETE",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.students)) {
+        setStudents(data.students);
+        setAdminMsg({ text: data.message || "Student removed." });
+      } else {
+        setAdminMsg({ text: data?.error || "Cannot remove student.", isError: true });
+      }
+    } catch {
+      setAdminMsg({ text: "Backend unreachable while deleting student.", isError: true });
+    }
+  };
+
+  const handleClearDeviceLogs = async () => {
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/device-logs/clear", {
+        method: "POST",
+        headers: authHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setDeviceLogs([]);
+        setAdminMsg({ text: data.message || "Device logs cleared." });
+      }
+    } catch {
+      setDeviceLogs([]);
+      setAdminMsg({ text: "Device logs cleared locally." });
+    }
+  };
+
+  const handleQuickPolicyToggle = async (
+    key: "allowSelfSecure" | "maintenanceMode",
+    nextVal: boolean
+  ) => {
+    const nextSettings = { ...settings, [key]: nextVal };
+    setSettings(nextSettings);
+    setAdminMsg(null);
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify(nextSettings),
+      });
+      const data = await res.json();
+      if (res.ok && data.settings) setSettings(data.settings);
+      setAdminMsg({
+        text:
+          key === "maintenanceMode"
+            ? `Maintenance mode ${nextVal ? "enabled" : "disabled"}.`
+            : `Student self-securing ${nextVal ? "enabled" : "paused"}.`,
+        isError: !res.ok,
+      });
+    } catch {
+      setAdminMsg({ text: "Policy toggled locally." });
+    }
   };
 
   const handleRunScheduler = async () => {
@@ -1612,7 +1997,7 @@ export function App() {
                     <h2 className="section-title">Five-Layer Signal Flow</h2>
                   </div>
                   <p className="section-desc">
-                    ESP32 RFID → Flask API → Consent &amp; Policy → SQLite → SMTP &amp; SMS Hook.
+                    QR Scan → Face Lock &amp; Policy → SQLite → SMTP &amp; SMS Reminders.
                   </p>
                 </div>
 
@@ -1725,7 +2110,7 @@ export function App() {
                     <img src={logoSvg} alt="YCP Library" />
                   </div>
                   <h2 className="brilliant-auth-title">Sign in</h2>
-                  <p className="brilliant-auth-sub">Student RFID Library Portal</p>
+                  <p className="brilliant-auth-sub">Student QR &amp; Face Lock Library Portal</p>
 
                   <form onSubmit={handleStudentLogin}>
                     <div className="brilliant-input-group">
@@ -1762,6 +2147,15 @@ export function App() {
 
                     <button type="submit" className="brilliant-submit-btn">
                       <span>Sign in</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="brilliant-face-btn"
+                      onClick={() => setFaceModalMode("verify-student")}
+                    >
+                      <ScanFace size={16} />
+                      <span>Sign in with Face Lock</span>
                     </button>
 
                     {stuLoginError && (
@@ -2214,7 +2608,7 @@ export function App() {
                                 {allotments.length === 0 ? (
                                   <tr>
                                     <td colSpan={5} style={{ color: "#6b7280", textAlign: "center" }}>
-                                      No allotments assigned yet. Ask Librarian at ESP32 intake counter.
+                                      No allotments assigned yet. Ask Librarian at the QR counter.
                                     </td>
                                   </tr>
                                 ) : (
@@ -2505,6 +2899,46 @@ export function App() {
                             <strong style={{ fontSize: "1.05rem", color: "var(--dusk-700)" }}>
                               {profileDraft.streakDays ?? 14} days · {profileDraft.points ?? 420} pts
                             </strong>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="kept-card" style={{ marginBottom: 18 }}>
+                        <div className="kept-card-head" style={{ marginBottom: 0, alignItems: "center" }}>
+                          <div>
+                            <h3 className="kept-card-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <ScanFace size={17} color="#2563eb" />
+                              <span>Face Lock Biometric Sign-In</span>
+                              <span
+                                className={`alert-verify-pill ${
+                                  profileDraft.faceEnabled ? "verified" : "pending"
+                                }`}
+                              >
+                                {profileDraft.faceEnabled ? "Enrolled & Active" : "Not Enrolled"}
+                              </span>
+                            </h3>
+                            <p className="kept-card-sub">
+                              Use your webcam to sign in without typing your PRN or passcode.
+                            </p>
+                          </div>
+                          <div className="admin-action-cluster">
+                            <button
+                              type="button"
+                              className="kept-primary-black-btn inline"
+                              onClick={() => setFaceModalMode("enroll-student")}
+                            >
+                              <ScanFace size={14} />
+                              <span>{profileDraft.faceEnabled ? "Update Face Lock" : "Enroll Face Lock"}</span>
+                            </button>
+                            {profileDraft.faceEnabled && (
+                              <button
+                                type="button"
+                                className="admin-danger-btn"
+                                onClick={() => void handleDisableStudentFaceLock()}
+                              >
+                                Disable
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -3150,6 +3584,15 @@ export function App() {
                       <span>Sign in</span>
                     </button>
 
+                    <button
+                      type="button"
+                      className="brilliant-face-btn"
+                      onClick={() => setFaceModalMode("verify-admin")}
+                    >
+                      <ScanFace size={16} />
+                      <span>Unlock with Face Lock</span>
+                    </button>
+
                     {adminLoginError && (
                       <div className="subscribe-status error">{adminLoginError}</div>
                     )}
@@ -3207,19 +3650,17 @@ export function App() {
                     <button
                       type="button"
                       className="kept-primary-black-btn"
-                      onClick={() =>
-                        void handleEsp32Scan({
-                          uid: espUid || books[0]?.rfidUid || "E280-101A",
-                          mode: "intake",
-                        })
-                      }
+                      onClick={() => {
+                        setQrScanMode("intake");
+                        setShowQrScannerModal(true);
+                      }}
                     >
-                      <Radio size={15} />
-                      <span>Simulate ESP32 Intake</span>
+                      <QrCode size={15} />
+                      <span>Scan Book QR</span>
                     </button>
 
                     <div className="admin-sidebar-label" style={{ paddingTop: 4 }}>
-                      RFID Operations
+                      Workspace
                     </div>
                     <button
                       type="button"
@@ -3228,7 +3669,7 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <Activity size={16} />
-                        <span>Dashboard</span>
+                        <span>Overview</span>
                       </span>
                       <span className="kept-nav-pill">{stateCounts.issued}</span>
                     </button>
@@ -3254,37 +3695,10 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <BookOpen size={16} />
-                        <span>Books (RFID Tags)</span>
+                        <span>Catalog</span>
                       </span>
                       <span className="kept-nav-pill">{books.length}</span>
                     </button>
-
-                    <button
-                      type="button"
-                      className={`admin-nav-btn ${adminTab === "transactions" ? "active" : ""}`}
-                      onClick={() => setAdminTab("transactions")}
-                    >
-                      <span className="kept-nav-left">
-                        <Clock size={16} />
-                        <span>Transactions</span>
-                      </span>
-                      <span className="kept-nav-pill">{transactions.length}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`admin-nav-btn ${adminTab === "penalties" ? "active" : ""}`}
-                      onClick={() => setAdminTab("penalties")}
-                    >
-                      <span className="kept-nav-left">
-                        <AlertTriangle size={16} />
-                        <span>Penalties</span>
-                      </span>
-                      <span className="kept-nav-pill">₹{totalPendingPenalty}</span>
-                    </button>
-
-                    <div className="kept-sidebar-divider" />
-                    <div className="admin-sidebar-label">Students &amp; Users</div>
 
                     <button
                       type="button"
@@ -3293,48 +3707,38 @@ export function App() {
                     >
                       <span className="kept-nav-left">
                         <Users size={16} />
-                        <span>Students (Dept/Div)</span>
+                        <span>Students</span>
                       </span>
                       <span className="kept-nav-pill">{students.length}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      className={`admin-nav-btn ${adminTab === "create-user" ? "active" : ""}`}
-                      onClick={() => setAdminTab("create-user")}
-                    >
-                      <span className="kept-nav-left">
-                        <UserPlus size={16} />
-                        <span>Add Student / User</span>
-                      </span>
-                      <span className="kept-nav-pill blue">New</span>
-                    </button>
-
                     <div className="kept-sidebar-divider" />
-                    <div className="admin-sidebar-label">Hardware &amp; Policy</div>
+                    <div className="admin-sidebar-label">Finance &amp; Control</div>
 
                     <button
                       type="button"
-                      className={`admin-nav-btn ${adminTab === "device-log" ? "active" : ""}`}
-                      onClick={() => setAdminTab("device-log")}
+                      className={`admin-nav-btn ${adminTab === "ledger" ? "active" : ""}`}
+                      onClick={() => setAdminTab("ledger")}
                     >
                       <span className="kept-nav-left">
-                        <Cpu size={16} />
-                        <span>ESP32 Device Log</span>
+                        <AlertTriangle size={16} />
+                        <span>Ledger &amp; Fines</span>
                       </span>
-                      <span className="kept-nav-pill">{deviceLogs.length}</span>
+                      <span className="kept-nav-pill">₹{totalPendingPenalty}</span>
                     </button>
 
                     <button
                       type="button"
-                      className={`admin-nav-btn ${adminTab === "settings" ? "active" : ""}`}
-                      onClick={() => setAdminTab("settings")}
+                      className={`admin-nav-btn ${adminTab === "system" ? "active" : ""}`}
+                      onClick={() => setAdminTab("system")}
                     >
                       <span className="kept-nav-left">
                         <Settings size={16} />
-                        <span>Settings &amp; SMTP</span>
+                        <span>System &amp; Hardware</span>
                       </span>
-                      <span className="kept-nav-pill">{settings.loanDays}d</span>
+                      <span className="kept-nav-pill">
+                        {settings.maintenanceMode ? "Paused" : `${settings.loanDays}d`}
+                      </span>
                     </button>
                   </aside>
 
@@ -3344,15 +3748,12 @@ export function App() {
                         <span>YCP Library</span>
                         <span>&gt;</span>
                         <strong>
-                          {adminTab === "dashboard" && "RFID Dashboard"}
-                          {adminTab === "allotments" && "Allotments Lifecycle"}
-                          {adminTab === "students" && "Students (Dept / Class / Div)"}
-                          {adminTab === "create-user" && "Add Student / RFID Card"}
-                          {adminTab === "books" && "Books & RFID Tag Registry"}
-                          {adminTab === "transactions" && "Transactions"}
-                          {adminTab === "penalties" && "Overdue Penalties"}
-                          {adminTab === "device-log" && "ESP32 Device Log & Bench"}
-                          {adminTab === "settings" && "Policy Settings & SMTP"}
+                          {adminTab === "dashboard" && "Overview"}
+                          {adminTab === "allotments" && "Allotments & Circulation"}
+                          {adminTab === "books" && "Catalog & Inventory"}
+                          {adminTab === "students" && "Students & Access Control"}
+                          {adminTab === "ledger" && "Ledger & Fines"}
+                          {adminTab === "system" && "System, Hardware & Policy"}
                         </strong>
                       </div>
                       <div className="kept-header-right">
@@ -3361,11 +3762,11 @@ export function App() {
                           className="admin-mini-btn tap-feedback"
                           onClick={() => void handleRunScheduler()}
                         >
-                          <RefreshCw size={13} /> Run 2d / 24h Scheduler
+                          <RefreshCw size={13} /> Run Scheduler
                         </button>
                         <span className="kept-date-pill">
                           <ShieldCheck size={13} />
-                          Head Librarian
+                          Full Admin Access
                         </span>
                       </div>
                     </div>
@@ -3373,10 +3774,10 @@ export function App() {
                     <div className="kept-content">
                       <div className="kept-welcome-row">
                         <div>
-                          <h1 className="kept-welcome-title">Welcome back, Head Librarian</h1>
+                          <h1 className="kept-welcome-title">Admin Console</h1>
                           <p className="kept-welcome-sub">
                             {stateCounts.available} Available · {stateCounts.allotted} Allotted ·{" "}
-                            {stateCounts.consented} Consented · {stateCounts.issued} Issued (SQLite live)
+                            {stateCounts.consented} Consented · {stateCounts.issued} Issued
                           </p>
                         </div>
                         <div className="kept-welcome-actions">
@@ -3387,10 +3788,13 @@ export function App() {
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
-                            onClick={() => setAdminTab("device-log")}
+                            onClick={() => {
+                              setQrScanMode("intake");
+                              setShowQrScannerModal(true);
+                            }}
                           >
-                            <Radio size={14} />
-                            <span>ESP32 Counter Bench</span>
+                            <QrCode size={14} />
+                            <span>QR Counter Scanner</span>
                           </button>
                         </div>
                       </div>
@@ -3447,7 +3851,7 @@ export function App() {
                           </div>
                           <div className="kept-trend-row">
                             <span className="kept-trend-pill amber">₹{settings.penaltyRate}/day rate</span>
-                            <span>{deviceLogs.length} ESP32 scans</span>
+                            <span>{deviceLogs.length} QR scans</span>
                           </div>
                         </div>
                       </div>
@@ -3508,8 +3912,8 @@ export function App() {
 
                           <div className="kept-bento-row">
                             <KeptActivityChart
-                              title="RFID Lifecycle Activity"
-                              subtitle="ESP32 intakes & handovers vs returned books"
+                              title="QR Circulation Activity"
+                              subtitle="QR intakes & handovers vs returned books"
                               headlineValue={`${transactions.length}`}
                               headlineSuffix=" transactions"
                               primaryLegend="Allotted & Issued"
@@ -3531,44 +3935,9 @@ export function App() {
                               leftNote={`${overdueAllotments.length} overdue · ${stateCounts.consented} consented`}
                               rightNote={`Timeout ${settings.consentTimeoutHours}h`}
                               calloutAvatar={PROJECT_TEAM[0]?.avatarUrl}
-                              calloutTitle="Real-Time ESP32 Popup Ready"
-                              calloutBody={`When ESP32 hits POST /api/rfid/scan (intake), the Allocate window pops open live via SSE.`}
+                              calloutTitle="Live QR & Face Lock Active"
+                              calloutBody="Scan book QR labels to allot, handover, or return books; manage Face Lock access across the system."
                             />
-                          </div>
-
-                          <div className="kept-card" style={{ marginBottom: 18 }}>
-                            <div className="kept-card-head">
-                              <div>
-                                <h3 className="kept-card-title">Quick ESP32 Intake Trigger</h3>
-                                <p className="kept-card-sub">
-                                  Simulates scanning an RFID tag on the desk ESP32 reader to open
-                                  the real-time Admin Allocate popup.
-                                </p>
-                              </div>
-                            </div>
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-                              <select
-                                className="text-box"
-                                style={{ flex: 1, minWidth: 240 }}
-                                value={espUid}
-                                onChange={(e) => setEspUid(e.target.value)}
-                              >
-                                {books.map((b) => (
-                                  <option key={b.id} value={b.rfidUid || b.qrCode}>
-                                    {b.rfidUid || b.qrCode} — {b.title} ({b.status})
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                className="kept-primary-black-btn inline"
-                                disabled={espBusy}
-                                onClick={() => void handleEsp32Scan({ uid: espUid, mode: "intake" })}
-                              >
-                                <Radio size={14} />
-                                <span>{espBusy ? "Scanning..." : "Scan Book on ESP32 (Intake)"}</span>
-                              </button>
-                            </div>
                           </div>
 
                           <div className="kept-card">
@@ -3607,14 +3976,14 @@ export function App() {
                                             type="button"
                                             className="admin-mini-btn"
                                             onClick={() =>
-                                              void handleEsp32Scan({
-                                                uid: o.book_rfid_uid,
+                                              void handleQrScan({
+                                                qrCode: o.book_rfid_uid,
                                                 mode: "return",
                                                 overdueDays: o.daysOverdue || 1,
                                               })
                                             }
                                           >
-                                            Scan Return
+                                            QR Return
                                           </button>
                                         </td>
                                       </tr>
@@ -3666,9 +4035,12 @@ export function App() {
                             <button
                               type="button"
                               className="kept-primary-black-btn inline"
-                              onClick={() => void handleEsp32Scan({ uid: espUid, mode: "intake" })}
+                              onClick={() => {
+                                setQrScanMode("intake");
+                                setShowQrScannerModal(true);
+                              }}
                             >
-                              <Radio size={14} /> Scan &amp; Allocate Book
+                              <QrCode size={14} /> Scan QR &amp; Allocate
                             </button>
                           </div>
 
@@ -3717,41 +4089,66 @@ export function App() {
                                         </div>
                                       </td>
                                       <td>
-                                        {a.state === "Consented" && (
-                                          <button
-                                            type="button"
-                                            className="kept-primary-black-btn inline"
-                                            style={{ height: 30, fontSize: "0.75rem", padding: "0 10px" }}
-                                            onClick={() =>
-                                              void handleEsp32Scan({
-                                                uid: a.book_rfid_uid,
-                                                studentUid: a.student_rfid_uid,
-                                                mode: "handover",
-                                              })
-                                            }
-                                          >
-                                            RFID Counter Handover
-                                          </button>
-                                        )}
-                                        {a.state === "Issued" && (
-                                          <button
-                                            type="button"
-                                            className="admin-mini-btn"
-                                            onClick={() =>
-                                              void handleEsp32Scan({
-                                                uid: a.book_rfid_uid,
-                                                mode: "return",
-                                              })
-                                            }
-                                          >
-                                            RFID Return Scan
-                                          </button>
-                                        )}
-                                        {a.state === "Allotted" && (
-                                          <span style={{ fontSize: "0.75rem", color: "#b45309" }}>
-                                            Waiting student Yes/No
-                                          </span>
-                                        )}
+                                        <div className="admin-action-cluster">
+                                          {a.state === "Consented" && (
+                                            <button
+                                              type="button"
+                                              className="kept-primary-black-btn inline"
+                                              style={{ height: 30, fontSize: "0.74rem", padding: "0 10px" }}
+                                              onClick={() =>
+                                                void handleQrScan({
+                                                  qrCode: a.book_rfid_uid,
+                                                  studentEnrolmentNo: a.student_enrolment_no,
+                                                  studentUid: a.student_rfid_uid,
+                                                  mode: "handover",
+                                                })
+                                              }
+                                            >
+                                              QR Handover
+                                            </button>
+                                          )}
+                                          {a.state === "Allotted" && (
+                                            <button
+                                              type="button"
+                                              className="admin-mini-btn"
+                                              onClick={() => void handleAllotmentAction(a.id, "force_issue")}
+                                            >
+                                              Force Issue
+                                            </button>
+                                          )}
+                                          {a.state === "Issued" && (
+                                            <>
+                                              <button
+                                                type="button"
+                                                className="admin-mini-btn"
+                                                onClick={() =>
+                                                  void handleQrScan({
+                                                    qrCode: a.book_rfid_uid,
+                                                    mode: "return",
+                                                  })
+                                                }
+                                              >
+                                                QR Return
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="admin-mini-btn"
+                                                onClick={() => void handleAllotmentAction(a.id, "extend")}
+                                              >
+                                                +{settings.loanDays}d
+                                              </button>
+                                            </>
+                                          )}
+                                          {(a.state === "Allotted" || a.state === "Consented" || a.state === "Issued") && (
+                                            <button
+                                              type="button"
+                                              className="admin-danger-btn"
+                                              onClick={() => void handleAllotmentAction(a.id, "cancel")}
+                                            >
+                                              Revoke
+                                            </button>
+                                          )}
+                                        </div>
                                       </td>
                                     </tr>
                                   ))}
@@ -3763,11 +4160,26 @@ export function App() {
 
                   {adminTab === "books" && (
                     <div>
+                      <div className="admin-toolbar-row">
+                        <div style={{ fontSize: "0.84rem", color: "#64748b", fontWeight: 500 }}>
+                          {books.length} titles · {stateCounts.available} available in racks
+                        </div>
+                        <button
+                          type="button"
+                          className="kept-primary-black-btn inline"
+                          onClick={() => setShowAddBookForm((v) => !v)}
+                        >
+                          <Plus size={14} />
+                          <span>{showAddBookForm ? "Hide Form" : "Register Book"}</span>
+                        </button>
+                      </div>
+
+                      {showAddBookForm && (
                       <form className="admin-create-user-card" onSubmit={handleAdminAddBook}>
                         <div className="admin-add-form" style={{ marginBottom: 14 }}>
                           <input
                             className="text-box"
-                            placeholder="RFID Tag UID (e.g. E280-115P)"
+                            placeholder="QR Code (e.g. QR-BK-115)"
                             value={newRfidUid}
                             onChange={(e) => setNewRfidUid(e.target.value)}
                           />
@@ -3792,7 +4204,7 @@ export function App() {
                           />
                           <button type="submit" className="kept-primary-black-btn inline">
                             <Plus size={15} />
-                            <span>Register RFID Book</span>
+                            <span>Register QR Book</span>
                           </button>
                         </div>
                         <div
@@ -3917,12 +4329,13 @@ export function App() {
                           </div>
                         </div>
                       </form>
+                      )}
 
                       <div className="admin-table-wrap">
                         <table className="admin-table">
                           <thead>
                             <tr>
-                              <th>RFID Tag UID</th>
+                              <th>QR Code</th>
                               <th>Book Picture, Icon &amp; Title</th>
                               <th>Rack</th>
                               <th>Copies (DB)</th>
@@ -4021,18 +4434,41 @@ export function App() {
                                   </span>
                                 </td>
                                 <td>
-                                  <button
-                                    type="button"
-                                    className="admin-mini-btn tap-feedback"
-                                    onClick={() =>
-                                      void handleEsp32Scan({
-                                        uid: b.rfidUid || b.qrCode,
-                                        mode: "intake",
-                                      })
-                                    }
-                                  >
-                                    <Radio size={13} /> Scan &amp; Allocate
-                                  </button>
+                                  <div className="admin-action-cluster">
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => setQrLabelBook(b)}
+                                    >
+                                      <QrCode size={13} /> QR
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() => setEditingBook({ ...b })}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-mini-btn tap-feedback"
+                                      onClick={() =>
+                                        void handleQrScan({
+                                          qrCode: b.qrCode || b.rfidUid,
+                                          mode: "intake",
+                                        })
+                                      }
+                                    >
+                                      <QrCode size={13} /> Allocate
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-danger-btn"
+                                      onClick={() => void handleDeleteBook(b)}
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             ))}
@@ -4042,10 +4478,12 @@ export function App() {
                     </div>
                   )}
 
-                  {adminTab === "create-user" && (
+                  {adminTab === "students" && (
+                    <div>
+                      {showAddStudentForm && (
                     <form
                       className="admin-create-user-card"
-                      style={{ marginBottom: 0 }}
+                      style={{ marginBottom: 16 }}
                       onSubmit={handleAdminAddStudent}
                     >
                       <div
@@ -4070,9 +4508,9 @@ export function App() {
                         <button
                           type="button"
                           className="admin-mini-btn tap-feedback"
-                          onClick={() => setAdminTab("students")}
+                          onClick={() => setShowAddStudentForm(false)}
                         >
-                          <Users size={13} /> View Students Directory
+                          <X size={13} /> Close Form
                         </button>
                       </div>
 
@@ -4339,10 +4777,8 @@ export function App() {
                         </button>
                       </div>
                     </form>
-                  )}
+                      )}
 
-                  {adminTab === "students" && (
-                    <div>
                       <div
                         className="kept-card"
                         style={{
@@ -4409,10 +4845,10 @@ export function App() {
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
-                            onClick={() => setAdminTab("create-user")}
+                            onClick={() => setShowAddStudentForm((v) => !v)}
                           >
                             <UserPlus size={14} />
-                            <span>Add Student / User</span>
+                            <span>{showAddStudentForm ? "Close Form" : "Add Student"}</span>
                           </button>
                         </div>
                       </div>
@@ -4504,37 +4940,64 @@ export function App() {
                                       </span>
                                     </td>
                                     <td>
-                                      <span
-                                        className={`alert-verify-pill ${
-                                          perm === "Pending"
-                                            ? "pending"
-                                            : perm === "Revoked"
-                                              ? "revoked"
-                                              : "verified"
-                                        }`}
-                                      >
-                                        {perm}
-                                      </span>
+                                      <div className="admin-action-cluster">
+                                        <span
+                                          className={`alert-verify-pill ${
+                                            perm === "Pending"
+                                              ? "pending"
+                                              : perm === "Revoked"
+                                                ? "revoked"
+                                                : "verified"
+                                          }`}
+                                        >
+                                          {perm}
+                                        </span>
+                                        <span
+                                          className={`alert-verify-pill ${
+                                            s.faceEnabled ? "verified" : "pending"
+                                          }`}
+                                        >
+                                          {s.faceEnabled ? "Face ID" : "PIN Only"}
+                                        </span>
+                                      </div>
                                     </td>
                                     <td>
-                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                      <div className="admin-action-cluster">
                                         <button
                                           type="button"
                                           className="admin-mini-btn tap-feedback"
                                           onClick={() => setInspectedUser(s)}
                                         >
-                                          <Eye size={13} /> View
+                                          <Eye size={13} /> Card
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="admin-mini-btn tap-feedback"
+                                          onClick={() => setEditingStudent({ ...s })}
+                                        >
+                                          Edit
                                         </button>
                                         <button
                                           type="button"
                                           className="admin-mini-btn tap-feedback"
                                           onClick={() => {
-                                            setEspStudentUid(s.rfidUid || s.qrId);
-                                            setAdminTab("allotments");
+                                            setPinResetTarget(s);
+                                            setNewPinValue(s.enrolmentNo.slice(-4));
                                           }}
                                         >
-                                          <ArrowLeftRight size={13} /> Allotments
+                                          <Lock size={12} /> PIN
                                         </button>
+                                        {s.faceEnabled && (
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn tap-feedback"
+                                            onClick={() =>
+                                              void handleDisableStudentFaceLock(s.enrolmentNo)
+                                            }
+                                          >
+                                            <ScanFace size={12} /> Reset Face
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           className="admin-mini-btn tap-feedback"
@@ -4549,6 +5012,13 @@ export function App() {
                                               <Ban size={13} /> Detain
                                             </>
                                           )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="admin-danger-btn"
+                                          onClick={() => void handleDeleteStudent(s)}
+                                        >
+                                          Remove
                                         </button>
                                       </div>
                                     </td>
@@ -4701,7 +5171,7 @@ export function App() {
                                   type="button"
                                   className="brutal-btn blue"
                                   onClick={() => {
-                                    setEspStudentUid(inspectedUser.rfidUid || inspectedUser.qrId);
+                                    setQrScanStudentUid(inspectedUser.rfidUid || inspectedUser.qrId);
                                     setInspectedUser(null);
                                     setAdminTab("allotments");
                                   }}
@@ -4717,152 +5187,314 @@ export function App() {
                     </div>
                   )}
 
-                  {adminTab === "transactions" && (
-                    <div className="admin-table-wrap">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th>Mode</th>
-                            <th>Book RFID</th>
-                            <th>Student</th>
-                            <th>Detail</th>
-                            <th>Penalty</th>
-                            <th>Timestamp</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {transactions.length === 0 ? (
-                            <tr>
-                              <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
-                                No transactions recorded yet.
-                              </td>
-                            </tr>
-                          ) : (
-                            transactions.map((t) => (
-                              <tr key={t.id}>
-                                <td>
-                                  <code className="font-mono">{t.mode}</code>
-                                </td>
-                                <td>
-                                  <strong>{t.book_title}</strong>
-                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
-                                    {t.book_rfid_uid}
-                                  </div>
-                                </td>
-                                <td>
-                                  <div>{t.student_name || "—"}</div>
-                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
-                                    {t.student_rfid_uid}
-                                  </div>
-                                </td>
-                                <td>{t.detail}</td>
-                                <td>
-                                  <strong>₹{t.penalty_amount}</strong>
-                                </td>
-                                <td>{t.created_at.slice(0, 16).replace("T", " ")}</td>
+                  {adminTab === "ledger" && (
+                    <div>
+                      <div className="admin-toolbar-row">
+                        <div className="admin-subtabs" role="tablist" aria-label="Ledger view">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={ledgerView === "penalties"}
+                            className={`admin-subtab ${ledgerView === "penalties" ? "active" : ""}`}
+                            onClick={() => setLedgerView("penalties")}
+                          >
+                            Overdue Fines ({penalties.filter((p) => p.status === "Unpaid").length} unpaid)
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={ledgerView === "transactions"}
+                            className={`admin-subtab ${ledgerView === "transactions" ? "active" : ""}`}
+                            onClick={() => setLedgerView("transactions")}
+                          >
+                            Transaction Log ({transactions.length})
+                          </button>
+                        </div>
+
+                        {ledgerView === "penalties" && (
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            onClick={() => {
+                              if (!fineStudentEnrol && students[0]) {
+                                setFineStudentEnrol(students[0].enrolmentNo);
+                              }
+                              setShowAddFineForm((v) => !v);
+                            }}
+                          >
+                            <Plus size={14} />
+                            <span>{showAddFineForm ? "Hide Form" : "Issue Manual Fine"}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {ledgerView === "penalties" && showAddFineForm && (
+                        <form className="admin-create-user-card" onSubmit={handleCreateManualFine}>
+                          <div className="admin-create-user-grid">
+                            <div>
+                              <label className="field-label" htmlFor="fine-student">
+                                Student
+                              </label>
+                              <select
+                                id="fine-student"
+                                className="text-box"
+                                value={fineStudentEnrol || students[0]?.enrolmentNo || ""}
+                                onChange={(e) => setFineStudentEnrol(e.target.value)}
+                              >
+                                {students.map((s) => (
+                                  <option key={s.enrolmentNo} value={s.enrolmentNo}>
+                                    {s.name} · Roll {s.rollNo}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="fine-reason">
+                                Reason / Book
+                              </label>
+                              <input
+                                id="fine-reason"
+                                className="text-box"
+                                value={fineReason}
+                                onChange={(e) => setFineReason(e.target.value)}
+                                required
+                              />
+                            </div>
+                            <div>
+                              <label className="field-label" htmlFor="fine-amt">
+                                Amount (₹)
+                              </label>
+                              <div style={{ display: "flex", gap: 8 }}>
+                                <input
+                                  id="fine-amt"
+                                  type="number"
+                                  min={1}
+                                  className="text-box"
+                                  value={fineAmount}
+                                  onChange={(e) =>
+                                    setFineAmount(Math.max(1, Number(e.target.value) || 1))
+                                  }
+                                />
+                                <button type="submit" className="kept-primary-black-btn inline">
+                                  Issue
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </form>
+                      )}
+
+                      {ledgerView === "transactions" ? (
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Mode</th>
+                                <th>Book RFID</th>
+                                <th>Student</th>
+                                <th>Detail</th>
+                                <th>Penalty</th>
+                                <th>Timestamp</th>
                               </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
+                            </thead>
+                            <tbody>
+                              {transactions.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
+                                    No transactions recorded yet.
+                                  </td>
+                                </tr>
+                              ) : (
+                                transactions.map((t) => (
+                                  <tr key={t.id}>
+                                    <td>
+                                      <code className="font-mono">{t.mode}</code>
+                                    </td>
+                                    <td>
+                                      <strong>{t.book_title}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        {t.book_rfid_uid}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <div>{t.student_name || "—"}</div>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        {t.student_enrolment_no}
+                                      </div>
+                                    </td>
+                                    <td>{t.detail}</td>
+                                    <td>
+                                      <strong>₹{t.penalty_amount}</strong>
+                                    </td>
+                                    <td>{t.created_at.slice(0, 16).replace("T", " ")}</td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="admin-table-wrap">
+                          <table className="admin-table">
+                            <thead>
+                              <tr>
+                                <th>Student</th>
+                                <th>Book &amp; Reason</th>
+                                <th>Days</th>
+                                <th>Amount (₹)</th>
+                                <th>Status</th>
+                                <th>Admin Action</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {penalties.length === 0 ? (
+                                <tr>
+                                  <td colSpan={6} style={{ textAlign: "center", color: "#059669" }}>
+                                    No late penalties recorded in database.
+                                  </td>
+                                </tr>
+                              ) : (
+                                penalties.map((p) => (
+                                  <tr key={p.id}>
+                                    <td>
+                                      <strong>{p.student_name}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        {p.student_enrolment_no}
+                                      </div>
+                                    </td>
+                                    <td>
+                                      <strong>{p.book_title}</strong>
+                                      <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
+                                        <code className="font-mono">{p.book_rfid_uid}</code>
+                                      </div>
+                                    </td>
+                                    <td>{p.days_overdue} days</td>
+                                    <td>
+                                      <strong>₹{p.amount}</strong>
+                                    </td>
+                                    <td>
+                                      <span
+                                        className={`status-badge ${
+                                          p.status === "Unpaid" ? "issued" : "available"
+                                        }`}
+                                      >
+                                        {p.status}
+                                      </span>
+                                    </td>
+                                    <td>
+                                      {p.status === "Unpaid" ? (
+                                        <div className="admin-action-cluster">
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn tap-feedback"
+                                            onClick={() => void handlePayPenalty(p.id)}
+                                          >
+                                            Mark Paid
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="admin-mini-btn tap-feedback"
+                                            onClick={() => void handleWaivePenalty(p.id)}
+                                          >
+                                            Waive
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <span style={{ color: "#065f46", fontSize: "0.78rem" }}>
+                                          <CheckCircle2 size={14} style={{ verticalAlign: "middle" }} />{" "}
+                                          {p.status}
+                                        </span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {adminTab === "penalties" && (
-                    <div className="admin-table-wrap">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th>Student</th>
-                            <th>Book &amp; Tag</th>
-                            <th>Days Overdue</th>
-                            <th>Amount (₹)</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {penalties.length === 0 ? (
-                            <tr>
-                              <td colSpan={6} style={{ textAlign: "center", color: "#059669" }}>
-                                No late penalties recorded in database.
-                              </td>
-                            </tr>
-                          ) : (
-                            penalties.map((p) => (
-                              <tr key={p.id}>
-                                <td>
-                                  <strong>{p.student_name}</strong>
-                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
-                                    {p.student_enrolment_no}
-                                  </div>
-                                </td>
-                                <td>
-                                  <strong>{p.book_title}</strong>
-                                  <div style={{ fontSize: "0.74rem", color: "#6b7280" }}>
-                                    <code className="font-mono">{p.book_rfid_uid}</code>
-                                  </div>
-                                </td>
-                                <td>{p.days_overdue} days</td>
-                                <td>
-                                  <strong>₹{p.amount}</strong>
-                                </td>
-                                <td>
-                                  <span
-                                    className={`status-badge ${
-                                      p.status === "Paid" ? "available" : "issued"
-                                    }`}
-                                  >
-                                    {p.status}
-                                  </span>
-                                </td>
-                                <td>
-                                  {p.status === "Unpaid" ? (
-                                    <button
-                                      type="button"
-                                      className="admin-mini-btn tap-feedback"
-                                      onClick={() => void handlePayPenalty(p.id)}
-                                    >
-                                      Mark Paid
-                                    </button>
-                                  ) : (
-                                    <span style={{ color: "#065f46", fontSize: "0.78rem" }}>
-                                      <CheckCircle2 size={14} style={{ verticalAlign: "middle" }} /> Settled
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                  {adminTab === "system" && (
+                    <div>
+                      <div className="admin-toolbar-row">
+                        <div className="admin-subtabs" role="tablist" aria-label="System sections">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={systemView === "policy"}
+                            className={`admin-subtab ${systemView === "policy" ? "active" : ""}`}
+                            onClick={() => setSystemView("policy")}
+                          >
+                            Policy &amp; Access Control
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={systemView === "hardware"}
+                            className={`admin-subtab ${systemView === "hardware" ? "active" : ""}`}
+                            onClick={() => setSystemView("hardware")}
+                          >
+                            QR Scanner &amp; Logs ({deviceLogs.length})
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={systemView === "alerts"}
+                            className={`admin-subtab ${systemView === "alerts" ? "active" : ""}`}
+                            onClick={() => setSystemView("alerts")}
+                          >
+                            Email &amp; Alert Permissions
+                          </button>
+                        </div>
+                        {systemView === "hardware" && deviceLogs.length > 0 && (
+                          <button
+                            type="button"
+                            className="admin-danger-btn"
+                            onClick={() => void handleClearDeviceLogs()}
+                          >
+                            Clear Scan Logs
+                          </button>
+                        )}
+                      </div>
 
-                  {adminTab === "device-log" && (
+                      {systemView === "hardware" && (
                     <div>
                       <div className="kept-card" style={{ marginBottom: 18 }}>
-                        <h3 className="kept-card-title" style={{ marginBottom: 6 }}>
-                          ESP32 Hardware Endpoint Bench (`POST /api/rfid/scan`)
-                        </h3>
-                        <p className="kept-card-sub" style={{ marginBottom: 14 }}>
-                          Test live ESP32 + MFRC522 payloads (`device_key`:{" "}
-                          <code className="font-mono">{settings.deviceApiKey}</code>). Intake
-                          triggers Admin Allocate popup; Handover marks Consented book Issued; Return
-                          calculates ₹{settings.penaltyRate}/day overdue fee.
-                        </p>
+                        <div className="kept-card-head">
+                          <div>
+                            <h3 className="kept-card-title" style={{ marginBottom: 4 }}>
+                              QR Code Book Scanner (<code className="font-mono">POST /api/qr/scan</code>)
+                            </h3>
+                            <p className="kept-card-sub">
+                              Scan book QR labels with your webcam or trigger intake, handover, or return below.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="kept-primary-black-btn inline"
+                            onClick={() => {
+                              setQrScanMode("intake");
+                              setShowQrScannerModal(true);
+                            }}
+                          >
+                            <QrCode size={14} />
+                            <span>Open Camera QR Scanner</span>
+                          </button>
+                        </div>
 
                         <div className="admin-create-user-grid">
                           <div>
-                            <label className="field-label" htmlFor="esp-mode-sel">
+                            <label className="field-label" htmlFor="qr-mode-sel">
                               Scan Mode
                             </label>
                             <select
-                              id="esp-mode-sel"
+                              id="qr-mode-sel"
                               className="text-box"
-                              value={espMode}
+                              value={qrScanMode}
                               onChange={(e) =>
-                                setEspMode(e.target.value as "intake" | "handover" | "return")
+                                setQrScanMode(e.target.value as "intake" | "handover" | "return")
                               }
                             >
                               <option value="intake">intake (opens Allocate popup)</option>
@@ -4871,27 +5503,27 @@ export function App() {
                             </select>
                           </div>
                           <div>
-                            <label className="field-label" htmlFor="esp-uid-input">
-                              Book RFID UID (or Unregistered Tag)
+                            <label className="field-label" htmlFor="qr-code-input">
+                              Book QR Code (or Unregistered QR)
                             </label>
                             <input
-                              id="esp-uid-input"
+                              id="qr-code-input"
                               className="text-box"
-                              value={espUid}
-                              onChange={(e) => setEspUid(e.target.value)}
+                              value={qrScanCode}
+                              onChange={(e) => setQrScanCode(e.target.value)}
                               placeholder="E280-101A"
                             />
                           </div>
-                          {espMode === "handover" ? (
+                          {qrScanMode === "handover" ? (
                             <div>
-                              <label className="field-label" htmlFor="esp-stu-uid">
-                                Student RFID Card UID
+                              <label className="field-label" htmlFor="qr-stu-uid">
+                                Student
                               </label>
                               <select
-                                id="esp-stu-uid"
+                                id="qr-stu-uid"
                                 className="text-box"
-                                value={espStudentUid}
-                                onChange={(e) => setEspStudentUid(e.target.value)}
+                                value={qrScanStudentUid}
+                                onChange={(e) => setQrScanStudentUid(e.target.value)}
                               >
                                 {students.map((s) => (
                                   <option key={s.enrolmentNo} value={s.rfidUid || s.qrId}>
@@ -4900,37 +5532,37 @@ export function App() {
                                 ))}
                               </select>
                             </div>
-                          ) : espMode === "return" ? (
+                          ) : qrScanMode === "return" ? (
                             <div>
-                              <label className="field-label" htmlFor="esp-overdue-days">
+                              <label className="field-label" htmlFor="qr-overdue-days">
                                 Simulate Overdue Days (test ₹{settings.penaltyRate}/day)
                               </label>
                               <input
-                                id="esp-overdue-days"
+                                id="qr-overdue-days"
                                 type="number"
                                 min={0}
                                 max={60}
                                 className="text-box"
-                                value={espOverdueDays}
+                                value={qrOverdueDays}
                                 onChange={(e) =>
-                                  setEspOverdueDays(Math.max(0, Number(e.target.value) || 0))
+                                  setQrOverdueDays(Math.max(0, Number(e.target.value) || 0))
                                 }
                               />
                             </div>
                           ) : (
                             <div>
-                              <label className="field-label" htmlFor="esp-quick-book">
-                                Pick Existing Book Tag
+                              <label className="field-label" htmlFor="qr-quick-book">
+                                Pick Existing Book QR
                               </label>
                               <select
-                                id="esp-quick-book"
+                                id="qr-quick-book"
                                 className="text-box"
-                                value={espUid}
-                                onChange={(e) => setEspUid(e.target.value)}
+                                value={qrScanCode}
+                                onChange={(e) => setQrScanCode(e.target.value)}
                               >
                                 {books.map((b) => (
-                                  <option key={b.id} value={b.rfidUid || b.qrCode}>
-                                    {b.rfidUid || b.qrCode} — {b.title} ({b.status})
+                                  <option key={b.id} value={b.qrCode || b.rfidUid}>
+                                    {b.qrCode || b.rfidUid} — {b.title} ({b.status})
                                   </option>
                                 ))}
                               </select>
@@ -4942,12 +5574,12 @@ export function App() {
                           <button
                             type="button"
                             className="kept-primary-black-btn inline"
-                            disabled={espBusy}
-                            onClick={() => void handleEsp32Scan()}
+                            disabled={qrScanBusy}
+                            onClick={() => void handleQrScan()}
                           >
-                            <Radio size={14} />
+                            <QrCode size={14} />
                             <span>
-                              {espBusy ? "Posting to Flask API..." : `Send ESP32 '${espMode}' Scan`}
+                              {qrScanBusy ? "Processing QR..." : `Process QR '${qrScanMode}'`}
                             </span>
                           </button>
                         </div>
@@ -4957,7 +5589,7 @@ export function App() {
                         <table className="admin-table">
                           <thead>
                             <tr>
-                              <th>UID Scanned</th>
+                              <th>QR Scanned</th>
                               <th>Mode</th>
                               <th>Book / Student</th>
                               <th>Status</th>
@@ -4969,7 +5601,7 @@ export function App() {
                             {deviceLogs.length === 0 ? (
                               <tr>
                                 <td colSpan={6} style={{ textAlign: "center", color: "#6b7280" }}>
-                                  No ESP32 device scans logged yet.
+                                  No QR scans logged yet.
                                 </td>
                               </tr>
                             ) : (
@@ -5001,11 +5633,58 @@ export function App() {
                     </div>
                   )}
 
-                  {adminTab === "settings" && (
+                      {systemView === "policy" && (
                     <form onSubmit={handleSaveSettings}>
+                      <div className="admin-access-grid">
+                        <div className="admin-access-row">
+                          <div>
+                            <strong style={{ fontSize: "0.88rem", color: "#0f172a" }}>
+                              Student Self-Secure Books
+                            </strong>
+                            <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+                              Allow students to reserve copies directly from Book Discovery
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`toggle-chip ${settings.allowSelfSecure !== false ? "active" : ""}`}
+                            onClick={() =>
+                              void handleQuickPolicyToggle(
+                                "allowSelfSecure",
+                                settings.allowSelfSecure === false
+                              )
+                            }
+                          >
+                            <span className="dot" />
+                            <span>{settings.allowSelfSecure !== false ? "Enabled" : "Paused"}</span>
+                          </button>
+                        </div>
+
+                        <div className="admin-access-row">
+                          <div>
+                            <strong style={{ fontSize: "0.88rem", color: "#0f172a" }}>
+                              System Maintenance Lock
+                            </strong>
+                            <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+                              Pause student self-service actions while preserving Admin access
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className={`toggle-chip ${settings.maintenanceMode ? "active" : ""}`}
+                            onClick={() =>
+                              void handleQuickPolicyToggle("maintenanceMode", !settings.maintenanceMode)
+                            }
+                          >
+                            <span className="dot" />
+                            <span>{settings.maintenanceMode ? "Active" : "Normal"}</span>
+                          </button>
+                        </div>
+                      </div>
+
                       <div className="kept-card" style={{ marginBottom: 18 }}>
                         <h3 className="kept-card-title" style={{ marginBottom: 12 }}>
-                          Library Lending, Penalty &amp; ESP32 Hardware Policy
+                          Lending, Penalty &amp; Hardware Rules
                         </h3>
                         <div className="admin-create-user-grid">
                           <div>
@@ -5103,25 +5782,64 @@ export function App() {
                               }
                             />
                           </div>
+                        </div>
+                      </div>
+
+                      <div className="kept-card" style={{ marginBottom: 18 }}>
+                        <div className="kept-card-head" style={{ marginBottom: 0, alignItems: "center" }}>
                           <div>
-                            <label className="field-label" htmlFor="device-key">
-                              ESP32 Device API Key
-                            </label>
-                            <input
-                              id="device-key"
-                              className="text-box"
-                              value={settings.deviceApiKey}
-                              onChange={(e) =>
-                                setSettings((s) => ({
-                                  ...s,
-                                  deviceApiKey: e.target.value,
-                                }))
-                              }
-                            />
+                            <h3 className="kept-card-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <ScanFace size={17} color="#2563eb" />
+                              <span>Admin Face Lock Security</span>
+                              <span
+                                className={`alert-verify-pill ${
+                                  settings.adminFaceEnabled ? "verified" : "pending"
+                                }`}
+                              >
+                                {settings.adminFaceEnabled ? "Enrolled" : "Not Enrolled"}
+                              </span>
+                            </h3>
+                            <p className="kept-card-sub">
+                              Unlock the Head Librarian console with your live webcam face signature.
+                            </p>
+                          </div>
+                          <div className="admin-action-cluster">
+                            <button
+                              type="button"
+                              className="kept-primary-black-btn inline"
+                              onClick={() => setFaceModalMode("enroll-admin")}
+                            >
+                              <ScanFace size={14} />
+                              <span>
+                                {settings.adminFaceEnabled ? "Update Admin Face" : "Enroll Admin Face"}
+                              </span>
+                            </button>
+                            {settings.adminFaceEnabled && (
+                              <button
+                                type="button"
+                                className="admin-danger-btn"
+                                onClick={() => void handleDisableAdminFaceLock()}
+                              >
+                                Disable
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
 
+                      <button
+                        type="submit"
+                        className="kept-primary-black-btn inline"
+                        disabled={savingSettings}
+                      >
+                        <Save size={15} />
+                        <span>{savingSettings ? "Saving Policy..." : "Save Policy Rules"}</span>
+                      </button>
+                    </form>
+                      )}
+
+                      {systemView === "alerts" && (
+                    <form onSubmit={handleSaveSettings}>
                       <div className="settings-grid">
                         <div className="settings-card">
                           <div className="settings-card-head">
@@ -5385,6 +6103,8 @@ export function App() {
                         </div>
                       </div>
                     </form>
+                      )}
+                    </div>
                   )}
                     </div>
                   </div>
@@ -5400,7 +6120,7 @@ export function App() {
         <footer className="site-footer site-footer-compact">
           <div className="footer-compact-inner">
             <span>© 2026–27 YCP Library · Yashwantrao Chavan Polytechnic, Ichalkaranji</span>
-            <span>Dept. of Computer Science · RFID + ESP32 Session Active</span>
+            <span>Dept. of Computer Science · QR &amp; Face Lock Session Active</span>
           </div>
         </footer>
       ) : (
@@ -5419,8 +6139,7 @@ export function App() {
                 </span>
               </div>
               <p className="footer-tagline">
-                Automated ESP32 + RFID allotment workflows, student consent tracking, and 2-day due reminders.
-                reminders.
+                Automated QR code book allotment workflows, Face Lock access, and 2-day due reminders.
               </p>
             </div>
 
@@ -5459,7 +6178,7 @@ export function App() {
               <div className="footer-col-title">Core Modules</div>
               <ul className="footer-list">
                 <li>
-                  <span>ESP32 RFID Intake &amp; Allotment</span>
+                  <span>QR Book Intake &amp; Allotment</span>
                 </li>
                 <li>
                   <span>Instant Issue &amp; Return</span>
@@ -5655,124 +6374,561 @@ export function App() {
             aria-modal="true"
             aria-label="Student ID Card"
           >
-            <div className="brutal-student-card" onClick={(e) => e.stopPropagation()}>
+            <div className="brutal-student-card" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
               <div className="brutal-card-topstrip">
-                <span>YCP Campus Library · Student Pass</span>
-                <span>Academic 2026–27</span>
-              </div>
-              <div className="brutal-card-banner">
-                <div className="brutal-identity-wrap">
-                  <img
-                    src={cardStudent.avatarUrl}
-                    alt={cardStudent.name}
-                    className="brutal-pfp-frame"
-                  />
-                  <div>
-                    <h3 className="brutal-name">{cardStudent.name}</h3>
-                    <div className="brutal-chip-row">
-                      <span className="brutal-chip">
-                        <GraduationCap size={12} /> {cardStudent.className || "TY"}-
-                        {cardStudent.division || "B"}
-                      </span>
-                      <span className="brutal-chip amber">Roll {cardStudent.rollNo}</span>
-                      <span className="brutal-chip pink">{cardStudent.role}</span>
-                    </div>
-                  </div>
+                <span>YCP Campus Library · Student ID</span>
+                <span className="brutal-lanyard-slot" aria-hidden="true" />
+                <div className="brutal-card-topstrip-right">
+                  <span>Valid 2026–27</span>
                 </div>
-                <button
-                  type="button"
-                  className="brutal-btn"
-                  onClick={() => setShowStudentCardModal(false)}
-                  aria-label="Close student card"
-                >
-                  <X size={15} /> Close
-                </button>
               </div>
 
               <div className="brutal-card-body">
-                <div className="brutal-tiles-grid">
-                  <div className="brutal-tile brutal-tile-yellow">
-                    <div className="brutal-tile-label">University PRN / Enrolment</div>
-                    <div className="brutal-tile-value font-mono">{cardStudent.enrolmentNo}</div>
-                    <div className="brutal-tile-sub">
-                      {cardStudent.college || "YCP College of Engineering"}
+                <div className="brutal-id-layout">
+                  {/* Left Photo, Chips & Barcode Column */}
+                  <div className="brutal-id-photo-col">
+                    <div className="brutal-id-photo-wrap">
+                      <img
+                        src={cardStudent.avatarUrl}
+                        alt={cardStudent.name}
+                        className="brutal-id-photo"
+                      />
+                      <span className="pfp-verified-badge" title="Verified Student">
+                        <Check size={13} strokeWidth={3} />
+                      </span>
+                    </div>
+
+                    <div className="brutal-chip-row" style={{ justifyContent: "center", marginTop: 0 }}>
+                      <span className="brutal-chip">
+                        {cardStudent.className || "TY"}-{cardStudent.division || "B"}
+                      </span>
+                      <span className="brutal-chip amber">Roll {cardStudent.rollNo}</span>
+                    </div>
+
+                    <div className="brutal-id-barcode">
+                      <div className="brutal-id-bars" aria-hidden="true" />
+                      <div
+                        className="font-mono"
+                        style={{ fontSize: "0.71rem", fontWeight: 700, color: "#334155" }}
+                      >
+                        PRN {cardStudent.enrolmentNo}
+                      </div>
+                    </div>
+
+                    <div className="brutal-id-seal">
+                      <ShieldCheck size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                      Verified Library Holder
                     </div>
                   </div>
 
-                  <div className="brutal-tile brutal-tile-lavender">
-                    <div className="brutal-tile-label">Department</div>
-                    <div className="brutal-tile-value">{cardStudent.department}</div>
-                    <div className="brutal-tile-sub">
-                      Batch {cardStudent.graduationYear || "2027"}
+                  {/* Right Structured ID Data Grid */}
+                  <div className="brutal-id-info-col">
+                    <div className="brutal-id-header-box">
+                      <div>
+                        <div className="brutal-id-kicker">
+                          Yashwantrao Chavan Polytechnic · Ichalkaranji
+                        </div>
+                        <h3 className="brutal-name">{cardStudent.name}</h3>
+                        <div className="brutal-chip-row">
+                          <span className="brutal-chip pink">{cardStudent.role}</span>
+                          <span className="brutal-chip">{cardStudent.status || "Active"}</span>
+                        </div>
+                      </div>
+                      <div className="brutal-id-score-pill tabular-nums">
+                        <span style={{ fontSize: "0.62rem", fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: "#475569" }}>
+                          Library Score
+                        </span>
+                        <strong style={{ fontSize: "1.15rem", fontWeight: 800, color: "#0f172a", lineHeight: 1.15 }}>
+                          {cardStudent.readinessScore ?? 88}%
+                        </strong>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="brutal-tile brutal-tile-mint">
-                    <div className="brutal-tile-label">Academic Year &amp; Term</div>
-                    <div className="brutal-tile-value">
-                      {cardStudent.year || "Third Year"} · {cardStudent.semester || "Semester 6"}
-                    </div>
-                    <div className="brutal-tile-sub">
-                      Pref: {cardStudent.studyModePref || "Morning Quiet Zone"}
-                    </div>
-                  </div>
+                    <div className="brutal-id-grid">
+                      <div className="brutal-tile brutal-tile-yellow">
+                        <div className="brutal-tile-label">
+                          <GraduationCap size={12} /> Department
+                        </div>
+                        <div className="brutal-tile-value">{cardStudent.department}</div>
+                        <div className="brutal-tile-sub">
+                          Batch {cardStudent.graduationYear || "2027"}
+                        </div>
+                      </div>
 
-                  <div className="brutal-tile brutal-tile-sky">
-                    <div className="brutal-tile-label">Contact &amp; Alert Channels</div>
-                    <div className="brutal-tile-value" style={{ fontSize: "0.84rem" }}>
-                      {cardStudent.email || "Not set"}
-                    </div>
-                    <div className="brutal-tile-sub">{cardStudent.phone || "No phone"}</div>
-                  </div>
+                      <div className="brutal-tile brutal-tile-lavender">
+                        <div className="brutal-tile-label">
+                          <Calendar size={12} /> Academic Term
+                        </div>
+                        <div className="brutal-tile-value">
+                          {cardStudent.year || "Third Year"} · {cardStudent.semester || "Semester 6"}
+                        </div>
+                        <div className="brutal-tile-sub">
+                          {cardStudent.studyModePref || "Morning Quiet Zone"}
+                        </div>
+                      </div>
 
-                  <div className="brutal-tile brutal-tile-peach">
-                    <div className="brutal-tile-label">CGPA &amp; Reading Streak</div>
-                    <div className="brutal-tile-value">
-                      CGPA {cardStudent.cgpa || "8.5"} · {cardStudent.readinessScore ?? 88}% Ready
-                    </div>
-                    <div className="brutal-tile-sub">
-                      {cardStudent.streakDays ?? 14} day streak · {cardStudent.points ?? 420} pts
-                    </div>
-                  </div>
+                      <div className="brutal-tile brutal-tile-mint">
+                        <div className="brutal-tile-label">
+                          <Award size={12} /> Academic &amp; Streak
+                        </div>
+                        <div className="brutal-tile-value tabular-nums">
+                          CGPA {cardStudent.cgpa || "8.5"}
+                        </div>
+                        <div className="brutal-tile-sub tabular-nums">
+                          {cardStudent.streakDays ?? 14}d streak · {cardStudent.points ?? 420} pts
+                        </div>
+                      </div>
 
-                  <div className="brutal-tile brutal-tile-rose">
-                    <div className="brutal-tile-label">Library Account &amp; Alerts</div>
-                    <div className="brutal-tile-value">
-                      {cardStudent.status || "Active"} · Alerts:{" "}
-                      {cardStudent.alertPermission || "Verified"}
-                    </div>
-                    <div className="brutal-tile-sub">
-                      {allotments.length} allotments · {transactions.length} transactions
+                      <div className="brutal-tile brutal-tile-peach">
+                        <div className="brutal-tile-label">
+                          <BookOpen size={12} /> Library Activity
+                        </div>
+                        <div className="brutal-tile-value tabular-nums">
+                          {allotments.length} Allotments · {transactions.length} Logs
+                        </div>
+                        <div className="brutal-tile-sub">
+                          Alerts: {cardStudent.alertPermission || "Verified"}
+                        </div>
+                      </div>
+
+                      <div className="brutal-tile brutal-tile-sky brutal-tile-span2">
+                        <div className="brutal-tile-label">
+                          <Mail size={12} /> Contact &amp; Institution
+                        </div>
+                        <div className="brutal-contact-split">
+                          <div>
+                            <div className="brutal-tile-value" style={{ fontSize: "0.84rem" }}>
+                              {cardStudent.email || "Not set"}
+                            </div>
+                            <div className="brutal-tile-sub">University Email</div>
+                          </div>
+                          <div>
+                            <div className="brutal-tile-value font-mono" style={{ fontSize: "0.84rem" }}>
+                              {cardStudent.phone || "No phone"}
+                            </div>
+                            <div className="brutal-tile-sub">
+                              {cardStudent.college || "YCP College of Engineering"}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="brutal-card-footer">
-                  <button
-                    type="button"
-                    className="brutal-btn blue"
-                    onClick={() => {
-                      setShowStudentCardModal(false);
-                      setAvatarPickerTarget("student-profile");
-                    }}
-                  >
-                    <Sparkles size={14} />
-                    <span>Change PFP</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="brutal-btn"
-                    onClick={() => setShowStudentCardModal(false)}
-                  >
-                    <X size={14} />
-                    <span>Close</span>
-                  </button>
+                  <span className="brutal-card-footer-note">
+                    Issued by Central Library · Dept. of Computer Science
+                  </span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <button
+                      type="button"
+                      className="brutal-btn blue"
+                      onClick={() => {
+                        setShowStudentCardModal(false);
+                        setAvatarPickerTarget("student-profile");
+                      }}
+                    >
+                      <Sparkles size={14} />
+                      <span>Change PFP</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="brutal-btn"
+                      onClick={() => setShowStudentCardModal(false)}
+                    >
+                      <X size={14} />
+                      <span>Close</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         );
       })()}
+
+      {editingBook && authRole === "admin" && (
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => setEditingBook(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            className="admin-modal-card-sm"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveBookEdit}
+          >
+            <div className="admin-toolbar-row">
+              <div>
+                <strong style={{ fontSize: "1.02rem", color: "#0f172a" }}>Edit Book Record</strong>
+                <div style={{ fontSize: "0.76rem", color: "#64748b" }}>
+                  Tag: <code className="font-mono">{editingBook.rfidUid || editingBook.qrCode}</code>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setEditingBook(null)}
+              >
+                <X size={14} /> Close
+              </button>
+            </div>
+            <div className="field-grid">
+              <div>
+                <label className="field-label" htmlFor="edit-book-qr">Allotted QR Code</label>
+                <input
+                  id="edit-book-qr"
+                  className="text-box font-mono"
+                  value={editingBook.qrCode || editingBook.rfidUid || ""}
+                  onChange={(e) =>
+                    setEditingBook({
+                      ...editingBook,
+                      qrCode: e.target.value.toUpperCase(),
+                      rfidUid: e.target.value.toUpperCase(),
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-book-title">Title</label>
+                <input
+                  id="edit-book-title"
+                  className="text-box"
+                  value={editingBook.title}
+                  onChange={(e) => setEditingBook({ ...editingBook, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-book-author">Author</label>
+                <input
+                  id="edit-book-author"
+                  className="text-box"
+                  value={editingBook.author}
+                  onChange={(e) => setEditingBook({ ...editingBook, author: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-book-cat">Category</label>
+                <input
+                  id="edit-book-cat"
+                  className="text-box"
+                  value={editingBook.category}
+                  onChange={(e) => setEditingBook({ ...editingBook, category: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-book-shelf">Rack / Shelf</label>
+                <input
+                  id="edit-book-shelf"
+                  className="text-box"
+                  value={editingBook.shelf}
+                  onChange={(e) => setEditingBook({ ...editingBook, shelf: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-book-state">Catalog State</label>
+                <select
+                  id="edit-book-state"
+                  className="text-box"
+                  value={editingBook.status}
+                  onChange={(e) =>
+                    setEditingBook({
+                      ...editingBook,
+                      status: e.target.value as BookEdition["status"],
+                    })
+                  }
+                >
+                  <option value="Available">Available</option>
+                  <option value="Allotted">Allotted</option>
+                  <option value="Issued">Issued</option>
+                  <option value="Returned">Returned</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setEditingBook(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="kept-primary-black-btn inline">
+                <Save size={14} /> Save Book
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingStudent && authRole === "admin" && (
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => setEditingStudent(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            className="admin-modal-card-sm"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveStudentEdit}
+          >
+            <div className="admin-toolbar-row">
+              <div>
+                <strong style={{ fontSize: "1.02rem", color: "#0f172a" }}>
+                  Edit Student &amp; Access
+                </strong>
+                <div style={{ fontSize: "0.76rem", color: "#64748b" }}>
+                  PRN {editingStudent.enrolmentNo}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setEditingStudent(null)}
+              >
+                <X size={14} /> Close
+              </button>
+            </div>
+            <div className="field-grid">
+              <div>
+                <label className="field-label" htmlFor="edit-stu-name">Full Name</label>
+                <input
+                  id="edit-stu-name"
+                  className="text-box"
+                  value={editingStudent.name}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-roll">Roll No</label>
+                <input
+                  id="edit-stu-roll"
+                  className="text-box"
+                  value={editingStudent.rollNo}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, rollNo: e.target.value })}
+                  required
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-dept">Department</label>
+                <input
+                  id="edit-stu-dept"
+                  className="text-box"
+                  value={editingStudent.department}
+                  onChange={(e) =>
+                    setEditingStudent({ ...editingStudent, department: e.target.value })
+                  }
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-classdiv">Class / Div</label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                  <select
+                    id="edit-stu-classdiv"
+                    className="text-box"
+                    value={editingStudent.className || "TY"}
+                    onChange={(e) =>
+                      setEditingStudent({ ...editingStudent, className: e.target.value })
+                    }
+                  >
+                    <option value="FY">FY</option>
+                    <option value="SY">SY</option>
+                    <option value="TY">TY</option>
+                  </select>
+                  <select
+                    aria-label="Division"
+                    className="text-box"
+                    value={editingStudent.division || "A"}
+                    onChange={(e) =>
+                      setEditingStudent({ ...editingStudent, division: e.target.value })
+                    }
+                  >
+                    <option value="A">Div A</option>
+                    <option value="B">Div B</option>
+                    <option value="C">Div C</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-email">Email</label>
+                <input
+                  id="edit-stu-email"
+                  type="email"
+                  className="text-box"
+                  value={editingStudent.email || ""}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-phone">Phone</label>
+                <input
+                  id="edit-stu-phone"
+                  className="text-box"
+                  value={editingStudent.phone || ""}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, phone: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-status">Standing</label>
+                <select
+                  id="edit-stu-status"
+                  className="text-box"
+                  value={editingStudent.status || "Active"}
+                  onChange={(e) =>
+                    setEditingStudent({
+                      ...editingStudent,
+                      status: e.target.value as StudentMember["status"],
+                    })
+                  }
+                >
+                  <option value="Active">Active</option>
+                  <option value="Detained">Detained</option>
+                </select>
+              </div>
+              <div>
+                <label className="field-label" htmlFor="edit-stu-perm">Alert Permission</label>
+                <select
+                  id="edit-stu-perm"
+                  className="text-box"
+                  value={editingStudent.alertPermission || "Verified"}
+                  onChange={(e) =>
+                    setEditingStudent({
+                      ...editingStudent,
+                      alertPermission: e.target.value as StudentMember["alertPermission"],
+                    })
+                  }
+                >
+                  <option value="Verified">Verified</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Revoked">Revoked</option>
+                </select>
+              </div>
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 }}>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setEditingStudent(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="kept-primary-black-btn inline">
+                <Save size={14} /> Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {pinResetTarget && authRole === "admin" && (
+        <div
+          className="admin-modal-backdrop"
+          onClick={() => setPinResetTarget(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            className="admin-modal-card-sm"
+            style={{ maxWidth: 400 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleResetStudentPin}
+          >
+            <div className="admin-toolbar-row">
+              <div>
+                <strong style={{ fontSize: "1rem", color: "#0f172a" }}>Reset Login PIN</strong>
+                <div style={{ fontSize: "0.75rem", color: "#64748b" }}>
+                  {pinResetTarget.name} · PRN {pinResetTarget.enrolmentNo}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setPinResetTarget(null)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <div className="auth-field">
+              <label className="field-label" htmlFor="reset-pin-input">
+                New Passcode (min 4 characters)
+              </label>
+              <input
+                id="reset-pin-input"
+                className="text-box font-mono"
+                value={newPinValue}
+                onChange={(e) => setNewPinValue(e.target.value)}
+                minLength={4}
+                required
+              />
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                className="admin-mini-btn"
+                onClick={() => setPinResetTarget(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="kept-primary-black-btn inline">
+                <Lock size={14} /> Update PIN
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showQrScannerModal && authRole === "admin" && (
+        <QrScannerModal
+          books={books}
+          initialMode={qrScanMode}
+          onDetected={({ qrCode, mode }) => {
+            setShowQrScannerModal(false);
+            setQrScanCode(qrCode);
+            setQrScanMode(mode);
+            void handleQrScan({ qrCode, mode });
+          }}
+          onClose={() => setShowQrScannerModal(false)}
+        />
+      )}
+
+      {qrLabelBook && (
+        <BookQrModal
+          book={qrLabelBook}
+          onClose={() => setQrLabelBook(null)}
+          onAllocateScan={
+            authRole === "admin"
+              ? (code) => {
+                  void handleQrScan({ qrCode: code, mode: "intake" });
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {faceModalMode && (
+        <FaceLockModal
+          mode={faceModalMode}
+          subjectLabel={
+            faceModalMode === "enroll-student"
+              ? profileDraft?.name || loggedStudent?.name || "Student"
+              : faceModalMode === "enroll-admin"
+                ? "Head Librarian (Admin)"
+                : faceModalMode === "verify-admin"
+                  ? "Head Librarian Sign-In"
+                  : stuIdentifier.trim()
+                    ? `Student (${stuIdentifier.trim()})`
+                    : "Student Face Lock"
+          }
+          onCapture={handleFaceLockCapture}
+          onClose={() => setFaceModalMode(null)}
+        />
+      )}
     </div>
   );
 }

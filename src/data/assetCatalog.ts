@@ -83,7 +83,7 @@ export const BOOK_LOGO_CATALOG = [
   { id: "spring", label: "Spring Boot", category: "Web & App Frameworks", url: springLogo },
   { id: "android", label: "Android SDK", category: "Web & App Frameworks", url: androidLogo },
 
-  { id: "espressif", label: "ESP32 / RFID IoT", category: "Cloud, Embedded & IoT", url: espressifLogo },
+  { id: "espressif", label: "Embedded Systems", category: "Cloud, Embedded & IoT", url: espressifLogo },
   { id: "linux", label: "Linux / OS", category: "Cloud, Embedded & IoT", url: linuxLogo },
   { id: "raspberrypi", label: "Raspberry Pi", category: "Cloud, Embedded & IoT", url: raspberryPiLogo },
   { id: "docker", label: "Networks / Infra", category: "Cloud, Embedded & IoT", url: dockerLogo },

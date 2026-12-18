@@ -11,7 +11,7 @@ import {
   Cpu,
   Layers,
   Plus,
-  Radio,
+  QrCode,
   Search,
   ShieldAlert,
   Sparkles,
@@ -171,14 +171,14 @@ export function AdminIntakePopupModal({
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span className="kept-icon-badge blue">
-              <Radio size={15} />
+              <QrCode size={15} />
             </span>
             <div>
               <strong style={{ fontSize: "1.05rem", color: "#111315" }}>
-                ESP32 Intake Scan Detected · Allocate Window
+                QR Book Scan Detected · Allocate Window
               </strong>
               <div style={{ fontSize: "0.78rem", color: "#6b7280" }}>
-                Tag UID: <code className="font-mono">{scan.uid}</code>
+                QR Code: <code className="font-mono">{scan.uid}</code>
               </div>
             </div>
           </div>
@@ -194,10 +194,10 @@ export function AdminIntakePopupModal({
               style={{ background: "#fffbeb", borderColor: "#fde68a", marginBottom: 16 }}
             >
               <strong style={{ color: "#92400e", fontSize: "0.9rem" }}>
-                Unregistered RFID Tag ({scan.uid})
+                Unregistered QR Code ({scan.uid})
               </strong>
               <div style={{ fontSize: "0.8rem", color: "#78350f", marginTop: 2 }}>
-                Register this ESP32 tag to the library catalogue first, then allocate immediately.
+                Register this QR code to the library catalogue first, then allocate immediately.
               </div>
             </div>
 
@@ -879,7 +879,7 @@ export function CourseIconPickerModal({
             <Search size={14} color="#6b7280" />
             <input
               type="text"
-              placeholder="Search course icon (Python, ESP32, MySQL...)"
+              placeholder="Search course icon (Python, React, MySQL...)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               style={{

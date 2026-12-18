@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import queue
 import secrets
@@ -39,7 +40,7 @@ def add_frontend_cors(response: Response) -> Response:
     origin = request.headers.get("Origin", "").rstrip("/")
     if origin in FRONTEND_ORIGINS:
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
         response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
         response.headers["Vary"] = "Origin"
     return response
@@ -48,8 +49,17 @@ db_lock = threading.RLock()
 sse_lock = threading.Lock()
 sse_subscribers: list[queue.Queue[str]] = []
 sessions: dict[str, dict[str, Any]] = {}
-# Holds last scanned student RFID card at handover counter for single-tap-then-book ESP32 flow
-pending_handover_card: dict[str, Any] = {"uid": None, "ts": 0.0}
+
+
+def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = sum(float(a) * float(b) for a, b in zip(vec_a, vec_b))
+    mag_a = math.sqrt(sum(float(a) * float(a) for a in vec_a))
+    mag_b = math.sqrt(sum(float(b) * float(b) for b in vec_b))
+    if mag_a == 0.0 or mag_b == 0.0:
+        return 0.0
+    return dot / (mag_a * mag_b)
 
 
 def utc_now() -> datetime:
@@ -240,7 +250,7 @@ def init_db() -> None:
             """
         )
 
-        # Schema migration for existing SQLite databases lacking copy inventory columns
+        # Schema migration for existing SQLite databases lacking copy inventory or system control columns
         book_cols = {r[1] for r in cur.execute("PRAGMA table_info(books)").fetchall()}
         if "total_copies" not in book_cols:
             cur.execute("ALTER TABLE books ADD COLUMN total_copies INTEGER NOT NULL DEFAULT 6")
@@ -263,6 +273,22 @@ def init_db() -> None:
                     subtitle = (available_copies || '/' || total_copies || ' left · ' || shelf)
                 """
             )
+
+        settings_cols = {r[1] for r in cur.execute("PRAGMA table_info(settings)").fetchall()}
+        if "allow_self_secure" not in settings_cols:
+            cur.execute("ALTER TABLE settings ADD COLUMN allow_self_secure INTEGER NOT NULL DEFAULT 1")
+        if "maintenance_mode" not in settings_cols:
+            cur.execute("ALTER TABLE settings ADD COLUMN maintenance_mode INTEGER NOT NULL DEFAULT 0")
+        if "admin_face_descriptor" not in settings_cols:
+            cur.execute("ALTER TABLE settings ADD COLUMN admin_face_descriptor TEXT DEFAULT ''")
+        if "admin_face_enabled" not in settings_cols:
+            cur.execute("ALTER TABLE settings ADD COLUMN admin_face_enabled INTEGER NOT NULL DEFAULT 0")
+
+        stu_cols = {r[1] for r in cur.execute("PRAGMA table_info(students)").fetchall()}
+        if "face_descriptor" not in stu_cols:
+            cur.execute("ALTER TABLE students ADD COLUMN face_descriptor TEXT DEFAULT ''")
+        if "face_enabled" not in stu_cols:
+            cur.execute("ALTER TABLE students ADD COLUMN face_enabled INTEGER NOT NULL DEFAULT 0")
 
         # Seed default settings row if absent
         if cur.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0:
@@ -307,13 +333,13 @@ def init_db() -> None:
                 ("dbms-korth", "E280-103C", "Database Management", "H. F. Korth", "6/6 left · Rack B2", "E280-103C", "Databases", "Rack B2", "Available", 96, 6, 6, "Relational algebra, SQL, normalization, indexing, ACID transactions, and recovery.", "#A9482A", "#FFFFFF", "#A9482A", "https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=1200&q=80", "Server racks"),
                 ("ai-russell", "E280-104D", "Artificial Intelligence", "S. Russell & P. Norvig", "6/6 left · Rack C1", "E280-104D", "AI & ML", "Rack C1", "Available", 99, 6, 6, "Intelligent agents, heuristic search, probabilistic reasoning, machine learning, and NLP.", "#1D2B3A", "#FFFFFF", "#223346", "https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80", "Orbital network"),
                 ("cn-tanenbaum", "E280-105E", "Computer Networks", "A. S. Tanenbaum", "5/6 left · Rack B4", "E280-105E", "Networking", "Rack B4", "Available", 91, 6, 5, "OSI & TCP/IP layers, packet switching, routing protocols, congestion control, and network security.", "#E6DABE", "#2A2A2A", "#E9DFC6", "https://images.unsplash.com/photo-1601059683522-02ae0eeff25c?auto=format&fit=crop&w=1200&q=80", "Morning curtains"),
-                ("python-flask", "E280-106F", "Python & Flask Web Apps", "M. Grinberg", "6/6 left · Rack C4", "E280-106F", "Web Backend", "Rack C4", "Available", 93, 6, 6, "RESTful APIs, SQLite/MySQL integration, RFID ESP32 hardware polling, and SMTP background scheduling.", "#243B32", "#F4EFE6", "#2B463B", "https://images.unsplash.com/photo-1516979187457-637abb4f9353?auto=format&fit=crop&w=1200&q=80", "Stacked books"),
+                ("python-flask", "E280-106F", "Python & Flask Web Apps", "M. Grinberg", "6/6 left · Rack C4", "E280-106F", "Web Backend", "Rack C4", "Available", 93, 6, 6, "RESTful APIs, SQLite/MySQL integration, QR code library workflows, and SMTP background scheduling.", "#243B32", "#F4EFE6", "#2B463B", "https://images.unsplash.com/photo-1516979187457-637abb4f9353?auto=format&fit=crop&w=1200&q=80", "Stacked books"),
                 ("ml-scikit", "E280-107G", "Machine Learning Systems", "A. Geron", "6/6 left · Rack C2", "E280-107G", "AI & ML", "Rack C2", "Available", 95, 6, 6, "Collaborative filtering, demand forecasting, scikit-learn pipelines, and pandas feature engineering.", "#6B2D26", "#F5EDE0", "#78332B", "https://images.unsplash.com/photo-1509228468518-180dd4864904?auto=format&fit=crop&w=1200&q=80", "Equations on board"),
                 ("se-pressman", "E280-108H", "Software Engineering", "R. S. Pressman", "6/6 left · Rack D1", "E280-108H", "Engineering", "Rack D1", "Available", 87, 6, 6, "Layered architecture, agile workflows, requirement analysis, and automated system testing.", "#C59B5F", "#1F1A14", "#B78C4F", "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=1200&q=80", "Open hardcover book"),
                 ("toc-sipser", "E280-109J", "Theory of Computation", "M. Sipser", "6/6 left · Rack A5", "E280-109J", "Core CS", "Rack A5", "Available", 84, 6, 6, "Finite automata, context-free grammars, Turing machines, decidability, and NP-completeness.", "#273043", "#FFFFFF", "#2F3A52", "https://images.unsplash.com/photo-1457369804613-52c61a468e7d?auto=format&fit=crop&w=1200&q=80", "Open book pages"),
                 ("discrete-rosen", "E280-110K", "Discrete Mathematics", "K. H. Rosen", "6/6 left · Rack A2", "E280-110K", "Mathematics", "Rack A2", "Available", 89, 6, 6, "Propositional logic, combinatorics, graph theory, recurrence relations, and algebraic structures.", "#D8CFC0", "#1F2128", "#CFC4B2", "https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&fit=crop&w=1200&q=80", "Library shelves"),
                 ("cyber-stallings", "E280-111L", "Cryptography & Security", "W. Stallings", "6/6 left · Rack D3", "E280-111L", "Security", "Rack D3", "Available", 90, 6, 6, "Symmetric ciphers, RSA, digital signatures, authentication protocols, and RFID identity integrity.", "#4A2320", "#F2E9DC", "#582B27", "https://images.unsplash.com/photo-1419640303358-44f0d27f48e7?auto=format&fit=crop&w=1200&q=80", "Desk lamp and books"),
-                ("digital-morris", "E280-112M", "Digital Logic Design", "M. Morris Mano", "6/6 left · Rack D2", "E280-112M", "Hardware", "Rack D2", "Available", 86, 6, 6, "Boolean algebra, combinational circuits, sequential registers, and ESP32 microcontroller architecture.", "#2E3548", "#F5F2EB", "#363F56", "https://images.unsplash.com/photo-1513475382585-d06e58bcb0e0?auto=format&fit=crop&w=1200&q=80", "Bound volumes"),
+                ("digital-morris", "E280-112M", "Digital Logic Design", "M. Morris Mano", "6/6 left · Rack D2", "E280-112M", "Hardware", "Rack D2", "Available", 86, 6, 6, "Boolean algebra, combinational circuits, sequential registers, and microcontroller architecture.", "#2E3548", "#F5F2EB", "#363F56", "https://images.unsplash.com/photo-1513475382585-d06e58bcb0e0?auto=format&fit=crop&w=1200&q=80", "Bound volumes"),
             ]
             cur.executemany(
                 """
@@ -468,6 +494,7 @@ def serialize_student(row: sqlite3.Row) -> dict[str, Any]:
         "readinessScore": row["readiness_score"],
         "streakDays": row["streak_days"],
         "points": row["points"],
+        "faceEnabled": bool(row["face_enabled"]) if "face_enabled" in row.keys() else False,
     }
 
 
@@ -524,6 +551,7 @@ def adjust_book_stock(
 
 def serialize_settings(row: sqlite3.Row) -> dict[str, Any]:
     raw_pass = row["gmail_app_password"] or ""
+    keys = row.keys()
     return {
         "loanDays": row["loan_days"],
         "penaltyRate": row["penalty_rate"],
@@ -531,6 +559,9 @@ def serialize_settings(row: sqlite3.Row) -> dict[str, Any]:
         "consentTimeoutHours": row["consent_timeout_hours"],
         "leadDays": row["reminder_lead_days"],
         "deviceApiKey": row["device_api_key"],
+        "allowSelfSecure": bool(row["allow_self_secure"]) if "allow_self_secure" in keys else True,
+        "maintenanceMode": bool(row["maintenance_mode"]) if "maintenance_mode" in keys else False,
+        "adminFaceEnabled": bool(row["admin_face_enabled"]) if "admin_face_enabled" in keys else False,
         "gmail": {
             "enabled": bool(row["gmail_enabled"]),
             "senderEmail": row["gmail_sender"],
@@ -763,6 +794,151 @@ def logout() -> Response:
     return jsonify({"ok": True})
 
 
+@app.post("/api/auth/face-login")
+def face_login() -> Response:
+    data = request.get_json(silent=True) or {}
+    role = str(data.get("role", "")).strip()
+    descriptor = data.get("descriptor")
+    if not isinstance(descriptor, list) or len(descriptor) < 16:
+        return jsonify({"error": "Valid live face descriptor is required."}), 400
+
+    threshold = 0.86
+    if role == "admin":
+        with db_lock:
+            conn = get_conn()
+            s_row = conn.execute("SELECT * FROM settings WHERE id = 1").fetchone()
+            conn.close()
+        if not s_row or not int(s_row["admin_face_enabled"] or 0) or not s_row["admin_face_descriptor"]:
+            return jsonify({"error": "Admin Face Lock is not enrolled yet. Sign in with password and enroll in System & Access."}), 403
+        stored = json.loads(s_row["admin_face_descriptor"])
+        score = cosine_similarity(descriptor, stored)
+        if score < threshold:
+            return jsonify({"error": f"Admin face did not match (similarity {score:.2f}). Try again in good lighting."}), 401
+        token = secrets.token_hex(24)
+        sess = {"role": "admin", "user": {"name": "Head Librarian", "username": ADMIN_USER}}
+        sessions[token] = sess
+        return jsonify({"ok": True, "token": token, "score": round(score, 3), **sess})
+
+    if role == "student":
+        ident = str(data.get("identifier", "")).strip().lower()
+        with db_lock:
+            conn = get_conn()
+            if ident:
+                rows = conn.execute(
+                    "SELECT * FROM students WHERE (LOWER(enrolment_no) = ? OR LOWER(roll_no) = ?) AND face_enabled = 1",
+                    (ident, ident),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM students WHERE face_enabled = 1").fetchall()
+            conn.close()
+
+        best_row = None
+        best_score = 0.0
+        for r in rows:
+            raw_desc = r["face_descriptor"] or ""
+            if not raw_desc:
+                continue
+            try:
+                stored = json.loads(raw_desc)
+            except ValueError:
+                continue
+            sc = cosine_similarity(descriptor, stored)
+            if sc > best_score:
+                best_score = sc
+                best_row = r
+
+        if not best_row or best_score < threshold:
+            return jsonify({"error": "Face not recognized or not enrolled. Sign in with PRN/Roll No & passcode to enroll Face Lock."}), 401
+        student = serialize_student(best_row)
+        token = secrets.token_hex(24)
+        sess = {"role": "student", "user": student}
+        sessions[token] = sess
+        return jsonify({"ok": True, "token": token, "score": round(best_score, 3), **sess})
+
+    return jsonify({"error": "Unsupported role."}), 400
+
+
+@app.post("/api/student/face-lock")
+def student_face_lock() -> Response:
+    sess = require_role(["student", "admin"])
+    if not sess:
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    target_enrol = (
+        sess["user"]["enrolmentNo"]
+        if sess["role"] == "student"
+        else str(data.get("enrolmentNo", "")).strip()
+    )
+    enabled = bool(data.get("enabled", True))
+    descriptor = data.get("descriptor")
+    if enabled and (not isinstance(descriptor, list) or len(descriptor) < 16):
+        return jsonify({"error": "Valid face descriptor is required to enable Face Lock."}), 400
+
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (target_enrol,)).fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"error": "Student not found."}), 404
+        if enabled:
+            cur.execute(
+                "UPDATE students SET face_descriptor = ?, face_enabled = 1 WHERE enrolment_no = ?",
+                (json.dumps(descriptor), target_enrol),
+            )
+        else:
+            cur.execute(
+                "UPDATE students SET face_descriptor = '', face_enabled = 0 WHERE enrolment_no = ?",
+                (target_enrol,),
+            )
+        conn.commit()
+        updated = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (target_enrol,)).fetchone()
+        students = [serialize_student(r) for r in cur.execute("SELECT * FROM students").fetchall()]
+        conn.close()
+    stu = serialize_student(updated)
+    if sess["role"] == "student":
+        sess["user"] = stu
+    return jsonify({
+        "ok": True,
+        "student": stu,
+        "students": students,
+        "message": f"Face Lock {'enabled' if enabled else 'disabled'} for {stu['name']}.",
+    })
+
+
+@app.post("/api/admin/face-lock")
+def admin_face_lock() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    enabled = bool(data.get("enabled", True))
+    descriptor = data.get("descriptor")
+    if enabled and (not isinstance(descriptor, list) or len(descriptor) < 16):
+        return jsonify({"error": "Valid face descriptor is required to enable Admin Face Lock."}), 400
+
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        if enabled:
+            cur.execute(
+                "UPDATE settings SET admin_face_descriptor = ?, admin_face_enabled = 1, updated_at = ? WHERE id = 1",
+                (json.dumps(descriptor), iso_now()),
+            )
+        else:
+            cur.execute(
+                "UPDATE settings SET admin_face_descriptor = '', admin_face_enabled = 0, updated_at = ? WHERE id = 1",
+                (iso_now(),),
+            )
+        conn.commit()
+        s_row = cur.execute("SELECT * FROM settings WHERE id = 1").fetchone()
+        conn.close()
+    return jsonify({
+        "ok": True,
+        "settings": serialize_settings(s_row),
+        "message": f"Admin Face Lock {'enabled' if enabled else 'disabled'}.",
+    })
+
+
 @app.get("/api/events")
 def events_stream() -> Response:
     def gen():
@@ -816,52 +992,48 @@ def recommend_books() -> Response:
     return jsonify({"query": q, "recommendations": books[:8]})
 
 
-@app.post("/api/rfid/scan")
-def esp32_rfid_scan() -> Response:
+@app.post("/api/qr/scan")
+def qr_book_scan() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Admin authentication required for QR scanning."}), 401
     data = request.get_json(silent=True) or {}
-    device_key = str(data.get("device_key") or data.get("deviceKey") or "").strip()
-    uid = str(data.get("uid", "")).strip().upper()
+    uid = str(data.get("qrCode") or data.get("uid") or "").strip().upper()
     mode = str(data.get("mode", "intake")).strip().lower()
-    student_uid = str(data.get("student_uid") or data.get("studentUid") or "").strip().upper()
+    student_enrol = str(data.get("studentEnrolmentNo") or "").strip()
+    student_uid = str(data.get("studentUid") or "").strip().upper()
     overdue_days_override = data.get("overdue_days")
 
     if not uid or mode not in ("intake", "handover", "return"):
-        return jsonify({"error": "uid and valid mode (intake|handover|return) are required."}), 400
+        return jsonify({"error": "qrCode and valid mode (intake|handover|return) are required."}), 400
 
     with db_lock:
         conn = get_conn()
         cur = conn.cursor()
         s_row = cur.execute("SELECT * FROM settings WHERE id = 1").fetchone()
-        expected_key = s_row["device_api_key"] if s_row else "ESP32-LIB-2026"
-        if device_key != expected_key:
-            conn.close()
-            return jsonify({"error": "Unauthorized ESP32 device_key."}), 401
-
         book_row = cur.execute("SELECT * FROM books WHERE UPPER(rfid_uid) = ?", (uid,)).fetchone()
-        stu_row = cur.execute("SELECT * FROM students WHERE UPPER(rfid_uid) = ?", (uid,)).fetchone()
-        log_id = f"DEV-{secrets.token_hex(4)}"
+        log_id = f"QR-{secrets.token_hex(4)}"
 
-        # ── 1. INTAKE MODE ──
+        # ── 1. INTAKE MODE (Scan Book QR -> Open Allocate Window) ──
         if mode == "intake":
             known = book_row is not None
             msg = (
-                f"Scanned known book tag {uid} ({book_row['title']} · {book_row['state']})"
+                f"Scanned QR {uid} ({book_row['title']} · {book_row['state']})"
                 if known
-                else f"Unregistered RFID tag {uid} detected at ESP32 intake reader"
+                else f"Unregistered QR code {uid} scanned"
             )
             cur.execute(
                 """
                 INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at)
-                VALUES (?, ?, ?, 'intake', '', ?, ?, ?, ?, 0, ?)
+                VALUES (?, 'QR-WEB', ?, 'intake', '', ?, ?, ?, ?, 0, ?)
                 """,
-                (log_id, device_key, uid, 1 if known else 0, book_row["title"] if known else "Unknown Tag", "Ready to Allocate" if known else "Unregistered Tag", msg, iso_now()),
+                (log_id, uid, 1 if known else 0, book_row["title"] if known else "Unknown QR", "Ready to Allocate" if known else "Unregistered QR", msg, iso_now()),
             )
             cur.execute(
                 """
                 INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at)
-                VALUES (?, '', '', '', 'ESP32 Reader', ?, ?, 'intake', ?, 0, ?)
+                VALUES (?, '', '', '', 'QR Scanner', ?, ?, 'qr_intake', ?, 0, ?)
                 """,
-                (f"TXN-{secrets.token_hex(4)}", uid, book_row["title"] if known else "Unknown Tag", msg, iso_now()),
+                (f"TXN-{secrets.token_hex(4)}", uid, book_row["title"] if known else "Unknown QR", msg, iso_now()),
             )
             conn.commit()
             book_payload = serialize_book(book_row) if book_row else None
@@ -869,64 +1041,55 @@ def esp32_rfid_scan() -> Response:
             scan_event = {
                 "logId": log_id,
                 "uid": uid,
+                "qrCode": uid,
                 "mode": "intake",
                 "known": known,
                 "book": book_payload,
                 "message": msg,
                 "createdAt": iso_now(),
             }
-            publish_event("rfid_scan", scan_event)
+            publish_event("qr_scan", scan_event)
             return jsonify({"ok": True, **scan_event})
 
-        # ── 2. HANDOVER MODE ──
+        # ── 2. HANDOVER MODE (Verify Consented Book QR -> Issue) ──
         if mode == "handover":
-            # Support 2-tap hardware sequence cleanly: tap Student Card first, then Book Tag
-            if not student_uid and stu_row and not book_row:
-                pending_handover_card["uid"] = stu_row["rfid_uid"]
-                pending_handover_card["ts"] = time.time()
-                msg = f"Student card {stu_row['name']} ({stu_row['rfid_uid']}) tapped. Waiting for book tag tap."
-                cur.execute(
-                    """
-                    INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at)
-                    VALUES (?, ?, ?, 'handover', ?, 0, '', 'Card Staged', ?, 1, ?)
-                    """,
-                    (log_id, device_key, uid, stu_row["rfid_uid"], msg, iso_now()),
-                )
-                conn.commit()
-                conn.close()
-                publish_event("allotment_updated", {"mode": "handover_staged", "studentUid": stu_row["rfid_uid"]})
-                return jsonify({"ok": True, "staged": True, "studentUid": stu_row["rfid_uid"], "message": msg})
-
-            effective_student_uid = student_uid
-            if not effective_student_uid and pending_handover_card["uid"] and (time.time() - pending_handover_card["ts"] < 120):
-                effective_student_uid = str(pending_handover_card["uid"]).upper()
-
             if not book_row:
-                cur.execute(
-                    "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, ?, ?, 'handover', ?, 0, '', 'Rejected', 'Book RFID tag not registered', 1, ?)",
-                    (log_id, device_key, uid, effective_student_uid, iso_now()),
-                )
-                conn.commit()
                 conn.close()
-                return jsonify({"error": f"Book RFID tag {uid} is not registered."}), 404
+                return jsonify({"error": f"Book QR {uid} is not registered."}), 404
 
-            if not effective_student_uid:
-                conn.close()
-                return jsonify({"error": "Student RFID card scan (student_uid) is required before counter handover."}), 400
+            if student_enrol:
+                alt = cur.execute(
+                    """
+                    SELECT * FROM allotments
+                    WHERE UPPER(book_rfid_uid) = ? AND student_enrolment_no = ? AND state = 'Consented'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (uid, student_enrol),
+                ).fetchone()
+            elif student_uid:
+                alt = cur.execute(
+                    """
+                    SELECT * FROM allotments
+                    WHERE UPPER(book_rfid_uid) = ? AND UPPER(student_rfid_uid) = ? AND state = 'Consented'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (uid, student_uid),
+                ).fetchone()
+            else:
+                alt = cur.execute(
+                    """
+                    SELECT * FROM allotments
+                    WHERE UPPER(book_rfid_uid) = ? AND state = 'Consented'
+                    ORDER BY created_at DESC LIMIT 1
+                    """,
+                    (uid,),
+                ).fetchone()
 
-            alt = cur.execute(
-                """
-                SELECT * FROM allotments
-                WHERE UPPER(book_rfid_uid) = ? AND UPPER(student_rfid_uid) = ? AND state = 'Consented'
-                ORDER BY created_at DESC LIMIT 1
-                """,
-                (uid, effective_student_uid),
-            ).fetchone()
             if not alt:
-                msg = f"Handover blocked: Book {uid} is not in Consented state for student card {effective_student_uid}."
+                msg = f"Handover blocked: No Consented allotment found for QR {uid}."
                 cur.execute(
-                    "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, ?, ?, 'handover', ?, 1, ?, 'Blocked', ?, 1, ?)",
-                    (log_id, device_key, uid, effective_student_uid, book_row["title"], msg, iso_now()),
+                    "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, 'QR-WEB', ?, 'handover', ?, 1, ?, 'Blocked', ?, 1, ?)",
+                    (log_id, uid, student_enrol or student_uid, book_row["title"], msg, iso_now()),
                 )
                 conn.commit()
                 conn.close()
@@ -943,25 +1106,24 @@ def esp32_rfid_scan() -> Response:
                 "UPDATE books SET state = CASE WHEN available_copies <= 0 THEN 'Issued' ELSE state END WHERE rfid_uid = ?",
                 (book_row["rfid_uid"],),
             )
-            msg = f"Counter handover complete: {book_row['title']} issued to {alt['student_name']} (Due {due_dt.strftime('%d %b %Y')})."
+            msg = f"QR counter handover complete: {book_row['title']} issued to {alt['student_name']} (Due {due_dt.strftime('%d %b %Y')})."
             cur.execute(
-                "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, ?, ?, 'handover', ?, 1, ?, 'Issued', ?, 1, ?)",
-                (log_id, device_key, uid, effective_student_uid, book_row["title"], msg, iso_now()),
+                "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, 'QR-WEB', ?, 'handover', ?, 1, ?, 'Issued', ?, 1, ?)",
+                (log_id, uid, alt["student_enrolment_no"], book_row["title"], msg, iso_now()),
             )
             cur.execute(
-                "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'handover', ?, 0, ?)",
+                "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr_handover', ?, 0, ?)",
                 (f"TXN-{secrets.token_hex(4)}", alt["id"], alt["student_enrolment_no"], alt["student_rfid_uid"], alt["student_name"], book_row["rfid_uid"], book_row["title"], msg, iso_now()),
             )
-            pending_handover_card["uid"] = None
             conn.commit()
             conn.close()
             publish_event("allotment_updated", {"mode": "handover", "uid": uid, "allotmentId": alt["id"], "message": msg})
             return jsonify({"ok": True, "mode": "handover", "dueAt": due_dt.isoformat(), "message": msg})
 
-        # ── 3. RETURN MODE ──
+        # ── 3. RETURN MODE (Scan Issued Book QR -> Return + Overdue Penalty) ──
         if not book_row:
             conn.close()
-            return jsonify({"error": f"Unknown book tag {uid}."}), 404
+            return jsonify({"error": f"Unknown book QR {uid}."}), 404
 
         alt = cur.execute(
             "SELECT * FROM allotments WHERE UPPER(book_rfid_uid) = ? AND state = 'Issued' ORDER BY created_at DESC LIMIT 1",
@@ -970,8 +1132,8 @@ def esp32_rfid_scan() -> Response:
         if not alt:
             msg = f"Return ignored: Book {book_row['title']} ({uid}) is currently {book_row['state']}, not Issued."
             cur.execute(
-                "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, ?, ?, 'return', '', 1, ?, 'Not Issued', ?, 1, ?)",
-                (log_id, device_key, uid, book_row["title"], msg, iso_now()),
+                "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, 'QR-WEB', ?, 'return', '', 1, ?, 'Not Issued', ?, 1, ?)",
+                (log_id, uid, book_row["title"], msg, iso_now()),
             )
             conn.commit()
             conn.close()
@@ -1008,16 +1170,16 @@ def esp32_rfid_scan() -> Response:
                 (f"PEN-{secrets.token_hex(4)}", txn_id, alt["id"], alt["student_enrolment_no"], alt["student_name"], book_row["rfid_uid"], book_row["title"], days_overdue, penalty_amount, iso_now()),
             )
         msg = (
-            f"Returned {book_row['title']} ({days_overdue}d overdue · Penalty ₹{penalty_amount})"
+            f"QR Return: {book_row['title']} ({days_overdue}d overdue · Penalty ₹{penalty_amount})"
             if penalty_amount > 0
-            else f"Returned {book_row['title']} on time · Book now Available"
+            else f"QR Return: {book_row['title']} on time · Copy now Available"
         )
         cur.execute(
-            "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, ?, ?, 'return', ?, 1, ?, 'Returned', ?, 1, ?)",
-            (log_id, device_key, uid, alt["student_rfid_uid"], book_row["title"], msg, iso_now()),
+            "INSERT INTO device_log (id, device_key, uid, mode, student_uid, book_found, book_title, status, message, handled_by_admin, created_at) VALUES (?, 'QR-WEB', ?, 'return', ?, 1, ?, 'Returned', ?, 1, ?)",
+            (log_id, uid, alt["student_enrolment_no"], book_row["title"], msg, iso_now()),
         )
         cur.execute(
-            "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'return', ?, ?, ?)",
+            "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'qr_return', ?, ?, ?)",
             (txn_id, alt["id"], alt["student_enrolment_no"], alt["student_rfid_uid"], alt["student_name"], book_row["rfid_uid"], book_row["title"], msg, penalty_amount, iso_now()),
         )
         conn.commit()
@@ -1412,6 +1574,13 @@ def student_secure_book() -> Response:
         conn = get_conn()
         cur = conn.cursor()
         s_row = cur.execute("SELECT * FROM settings WHERE id = 1").fetchone()
+        s_keys = s_row.keys() if s_row else []
+        if s_row and "maintenance_mode" in s_keys and int(s_row["maintenance_mode"] or 0) == 1:
+            conn.close()
+            return jsonify({"error": "Library self-service is temporarily paused for maintenance."}), 503
+        if s_row and "allow_self_secure" in s_keys and int(s_row["allow_self_secure"] or 1) == 0:
+            conn.close()
+            return jsonify({"error": "Student self-securing is currently disabled by the Head Librarian."}), 403
         stu = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (enrolment_no,)).fetchone()
         book = cur.execute("SELECT * FROM books WHERE UPPER(rfid_uid) = ?", (rfid_uid,)).fetchone()
         if not stu or not book:
@@ -1674,6 +1843,261 @@ def admin_pay_penalty() -> Response:
     return jsonify({"ok": True, "penalties": penalties})
 
 
+@app.post("/api/admin/penalties/waive")
+def admin_waive_penalty() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    pid = str(data.get("id", "")).strip()
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        cur.execute("UPDATE penalties SET status = 'Waived', paid_at = ? WHERE id = ?", (iso_now(), pid))
+        conn.commit()
+        penalties = [dict(r) for r in cur.execute("SELECT * FROM penalties ORDER BY created_at DESC").fetchall()]
+        conn.close()
+    return jsonify({"ok": True, "penalties": penalties, "message": "Penalty waived by Admin."})
+
+
+@app.post("/api/admin/penalties/create")
+def admin_create_penalty() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    enrol = str(data.get("enrolmentNo", "")).strip()
+    book_uid = str(data.get("bookRfidUid", "MANUAL")).strip().upper()
+    reason = str(data.get("bookTitle") or "Manual Librarian Fine").strip()
+    amount = max(1, int(data.get("amount") or 10))
+    days = max(0, int(data.get("daysOverdue") or 1))
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        stu = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (enrol,)).fetchone()
+        if not stu:
+            conn.close()
+            return jsonify({"error": "Student not found."}), 404
+        pid = f"PEN-{secrets.token_hex(4).upper()}"
+        cur.execute(
+            """
+            INSERT INTO penalties (id, transaction_id, allotment_id, student_enrolment_no, student_name, book_rfid_uid, book_title, days_overdue, amount, status, created_at)
+            VALUES (?, '', '', ?, ?, ?, ?, ?, ?, 'Unpaid', ?)
+            """,
+            (pid, stu["enrolment_no"], stu["name"], book_uid, reason, days, amount, iso_now()),
+        )
+        conn.commit()
+        penalties = [dict(r) for r in cur.execute("SELECT * FROM penalties ORDER BY created_at DESC").fetchall()]
+        conn.close()
+    return jsonify({"ok": True, "penalties": penalties, "message": f"Issued ₹{amount} fine to {stu['name']}."}), 201
+
+
+@app.post("/api/admin/allotments/action")
+def admin_allotment_action() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    alt_id = str(data.get("id", "")).strip()
+    action = str(data.get("action", "")).strip().lower()
+    if action not in ("force_issue", "extend", "cancel"):
+        return jsonify({"error": "Invalid allotment action."}), 400
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        alt = cur.execute("SELECT * FROM allotments WHERE id = ?", (alt_id,)).fetchone()
+        if not alt:
+            conn.close()
+            return jsonify({"error": "Allotment not found."}), 404
+        s_row = cur.execute("SELECT * FROM settings WHERE id = 1").fetchone()
+        now = utc_now()
+        now_str = now.isoformat()
+        if action == "force_issue":
+            if alt["state"] not in ("Allotted", "Consented"):
+                conn.close()
+                return jsonify({"error": f"Cannot force-issue from state {alt['state']}."}), 409
+            loan_days = int(alt["loan_days"] or (s_row["loan_days"] if s_row else 7))
+            due_str = (now + timedelta(days=loan_days)).isoformat()
+            cur.execute(
+                "UPDATE allotments SET state = 'Issued', consent_accepted = 1, consent_at = COALESCE(NULLIF(consent_at, ''), ?), issued_at = ?, due_at = ? WHERE id = ?",
+                (now_str, now_str, due_str, alt_id),
+            )
+            detail = f"Admin force-issued {alt['book_title']} to {alt['student_name']} · Due {due_str[:10]}"
+            cur.execute(
+                "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_force_issue', ?, 0, ?)",
+                (f"TXN-{secrets.token_hex(4)}", alt_id, alt["student_enrolment_no"], alt["student_rfid_uid"], alt["student_name"], alt["book_rfid_uid"], alt["book_title"], detail, now_str),
+            )
+        elif action == "extend":
+            if alt["state"] != "Issued":
+                conn.close()
+                return jsonify({"error": "Only Issued books can be extended."}), 409
+            ext_days = max(1, min(60, int(data.get("days") or 7)))
+            base_due = datetime.fromisoformat(alt["due_at"]) if alt["due_at"] else now
+            if base_due.tzinfo is None:
+                base_due = base_due.replace(tzinfo=timezone.utc)
+            next_due = (max(now, base_due) + timedelta(days=ext_days)).isoformat()
+            cur.execute("UPDATE allotments SET due_at = ?, notified_two_day = 0 WHERE id = ?", (next_due, alt_id))
+            detail = f"Admin extended due date +{ext_days}d to {next_due[:10]}"
+            cur.execute(
+                "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_extend', ?, 0, ?)",
+                (f"TXN-{secrets.token_hex(4)}", alt_id, alt["student_enrolment_no"], alt["student_rfid_uid"], alt["student_name"], alt["book_rfid_uid"], alt["book_title"], detail, now_str),
+            )
+        else:
+            if alt["state"] not in ("Allotted", "Consented", "Issued"):
+                conn.close()
+                return jsonify({"error": f"Allotment is already {alt['state']}."}), 409
+            next_state = "Returned" if alt["state"] == "Issued" else "Declined"
+            cur.execute(
+                "UPDATE allotments SET state = ?, returned_at = CASE WHEN ? = 'Returned' THEN ? ELSE returned_at END WHERE id = ?",
+                (next_state, next_state, now_str, alt_id),
+            )
+            adjust_book_stock(cur, alt["book_rfid_uid"], +1)
+            detail = f"Admin revoked/cancelled {alt['book_title']} ({alt['state']} -> {next_state})"
+            cur.execute(
+                "INSERT INTO transactions (id, allotment_id, student_enrolment_no, student_rfid_uid, student_name, book_rfid_uid, book_title, mode, detail, penalty_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_cancel', ?, 0, ?)",
+                (f"TXN-{secrets.token_hex(4)}", alt_id, alt["student_enrolment_no"], alt["student_rfid_uid"], alt["student_name"], alt["book_rfid_uid"], alt["book_title"], detail, now_str),
+            )
+        conn.commit()
+        conn.close()
+    publish_event("allotment_updated", {"allotmentId": alt_id, "action": action})
+    return jsonify({"ok": True, "message": detail})
+
+
+@app.route("/api/admin/books/<book_id>", methods=["PUT", "DELETE"])
+def admin_manage_book(book_id: str) -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"error": "Book not found."}), 404
+        if request.method == "DELETE":
+            active = cur.execute(
+                "SELECT COUNT(*) FROM allotments WHERE UPPER(book_rfid_uid) = UPPER(?) AND state IN ('Allotted', 'Consented', 'Issued')",
+                (row["rfid_uid"],),
+            ).fetchone()[0]
+            if active > 0:
+                conn.close()
+                return jsonify({"error": f"Cannot delete '{row['title']}' while {active} copy/copies are active."}), 409
+            cur.execute("DELETE FROM books WHERE id = ?", (book_id,))
+            conn.commit()
+            books = [serialize_book(r) for r in cur.execute("SELECT * FROM books").fetchall()]
+            conn.close()
+            return jsonify({"ok": True, "books": books, "message": f"Removed '{row['title']}' from catalog."})
+        data = request.get_json(silent=True) or {}
+        title = str(data.get("title") or row["title"]).strip()
+        author = str(data.get("author") or row["author"]).strip()
+        category = str(data.get("category") or row["category"]).strip()
+        shelf = str(data.get("shelf") or row["shelf"]).strip()
+        state = str(data.get("state") or row["state"]).strip()
+        next_qr = str(data.get("qrCode") or data.get("rfidUid") or row["rfid_uid"]).strip().upper()
+        if next_qr != str(row["rfid_uid"]).upper():
+            if cur.execute("SELECT 1 FROM books WHERE UPPER(rfid_uid) = ? AND id != ?", (next_qr, book_id)).fetchone():
+                conn.close()
+                return jsonify({"error": f"QR code {next_qr} is already allotted to another book."}), 409
+            cur.execute("UPDATE allotments SET book_rfid_uid = ? WHERE UPPER(book_rfid_uid) = ?", (next_qr, str(row["rfid_uid"]).upper()))
+        avail = int(row["available_copies"] if row["available_copies"] is not None else 6)
+        total = int(row["total_copies"] if row["total_copies"] is not None else 6)
+        subtitle = f"{avail}/{total} left · {shelf}"
+        cur.execute(
+            "UPDATE books SET rfid_uid = ?, label = ?, title = ?, author = ?, category = ?, shelf = ?, state = ?, subtitle = ? WHERE id = ?",
+            (next_qr, next_qr, title, author, category, shelf, state, subtitle, book_id),
+        )
+        conn.commit()
+        books = [serialize_book(r) for r in cur.execute("SELECT * FROM books").fetchall()]
+        conn.close()
+    return jsonify({"ok": True, "books": books, "message": f"Updated '{title}'."})
+
+
+@app.route("/api/admin/students/<enrolment_no>", methods=["PUT", "DELETE"])
+def admin_manage_student(enrolment_no: str) -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (enrolment_no,)).fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"error": "Student not found."}), 404
+        if request.method == "DELETE":
+            active = cur.execute(
+                "SELECT COUNT(*) FROM allotments WHERE student_enrolment_no = ? AND state IN ('Allotted', 'Consented', 'Issued')",
+                (enrolment_no,),
+            ).fetchone()[0]
+            unpaid = cur.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM penalties WHERE student_enrolment_no = ? AND status = 'Unpaid'",
+                (enrolment_no,),
+            ).fetchone()[0]
+            if active > 0 or unpaid > 0:
+                conn.close()
+                return jsonify({"error": "Resolve active books and unpaid fines before deleting student."}), 409
+            cur.execute("DELETE FROM students WHERE enrolment_no = ?", (enrolment_no,))
+            conn.commit()
+            students = [serialize_student(r) for r in cur.execute("SELECT * FROM students").fetchall()]
+            conn.close()
+            return jsonify({"ok": True, "students": students, "message": f"Removed student {row['name']}."})
+        data = request.get_json(silent=True) or {}
+        cur.execute(
+            """
+            UPDATE students SET
+                name = ?, roll_no = ?, department = ?, class_name = ?, division = ?,
+                email = ?, phone = ?, role = ?, status = ?, alert_permission = ?
+            WHERE enrolment_no = ?
+            """,
+            (
+                str(data.get("name") or row["name"]).strip(),
+                str(data.get("rollNo") or row["roll_no"]).strip(),
+                str(data.get("department") or row["department"]).strip(),
+                str(data.get("className") or row["class_name"]).strip(),
+                str(data.get("division") or row["division"]).strip(),
+                str(data.get("email") if data.get("email") is not None else row["email"]).strip(),
+                str(data.get("phone") if data.get("phone") is not None else row["phone"]).strip(),
+                str(data.get("role") or row["role"]).strip(),
+                str(data.get("status") or row["status"]).strip(),
+                str(data.get("alertPermission") or row["alert_permission"]).strip(),
+                enrolment_no,
+            ),
+        )
+        conn.commit()
+        students = [serialize_student(r) for r in cur.execute("SELECT * FROM students").fetchall()]
+        conn.close()
+    return jsonify({"ok": True, "students": students, "message": f"Updated {enrolment_no} access & profile."})
+
+
+@app.post("/api/admin/students/reset-passcode")
+def admin_reset_student_passcode() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    data = request.get_json(silent=True) or {}
+    enrol = str(data.get("enrolmentNo", "")).strip()
+    new_pass = str(data.get("passcode") or "").strip()
+    with db_lock:
+        conn = get_conn()
+        cur = conn.cursor()
+        row = cur.execute("SELECT * FROM students WHERE enrolment_no = ?", (enrol,)).fetchone()
+        if not row:
+            conn.close()
+            return jsonify({"error": "Student not found."}), 404
+        final_pass = new_pass if len(new_pass) >= 4 else enrol[-4:]
+        cur.execute("UPDATE students SET passcode = ? WHERE enrolment_no = ?", (final_pass, enrol))
+        conn.commit()
+        conn.close()
+    return jsonify({"ok": True, "message": f"Passcode for {row['name']} reset to '{final_pass}'."})
+
+
+@app.post("/api/admin/device-logs/clear")
+def admin_clear_device_logs() -> Response:
+    if not require_role(["admin"]):
+        return jsonify({"error": "Authentication required."}), 401
+    with db_lock:
+        conn = get_conn()
+        conn.execute("DELETE FROM device_log")
+        conn.commit()
+        conn.close()
+    return jsonify({"ok": True, "message": "QR scan logs cleared."})
+
+
 @app.post("/api/admin/alerts/clear")
 def admin_clear_alerts() -> Response:
     if not require_role(["admin"]):
@@ -1715,6 +2139,8 @@ def admin_settings() -> Response:
                     smtp_host = ?,
                     smtp_port = ?,
                     sms_hook_enabled = ?,
+                    allow_self_secure = ?,
+                    maintenance_mode = ?,
                     updated_at = ?
                 WHERE id = 1
                 """,
@@ -1731,6 +2157,8 @@ def admin_settings() -> Response:
                     str(gmail.get("smtpHost", row["smtp_host"])).strip(),
                     int(gmail.get("smtpPort", row["smtp_port"])),
                     1 if sms.get("enabled", row["sms_hook_enabled"]) else 0,
+                    1 if data.get("allowSelfSecure", bool(row["allow_self_secure"]) if "allow_self_secure" in row.keys() else True) else 0,
+                    1 if data.get("maintenanceMode", bool(row["maintenance_mode"]) if "maintenance_mode" in row.keys() else False) else 0,
                     iso_now(),
                 ),
             )
