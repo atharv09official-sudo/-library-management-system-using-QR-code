@@ -25,7 +25,6 @@ import type {
   StudentMember,
 } from "../data/books";
 import {
-  AVATAR_CATEGORIES,
   AVATAR_PRESETS,
   BOOK_COVER_PICTURE_PRESETS,
   BOOK_LOGO_CATALOG,
@@ -727,51 +726,26 @@ export function AvatarPickerModal({
   onUploadFile,
   onClose,
 }: AvatarPickerModalProps) {
-  const [activeCat, setActiveCat] = useState<string>("All");
-
-  const visibleSections = useMemo(() => {
-    const cats = activeCat === "All" ? [...AVATAR_CATEGORIES] : [activeCat];
-    return cats
-      .map((cat) => ({
-        title: cat,
-        items: AVATAR_PRESETS.filter((p) => p.category === cat),
-      }))
-      .filter((sec) => sec.items.length > 0);
-  }, [activeCat]);
-
   return (
     <div className="admin-modal-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
-      <div
-        className="admin-modal-card"
-        style={{ maxWidth: 680, maxHeight: "86vh", display: "flex", flexDirection: "column" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            paddingBottom: 14,
-            borderBottom: "1px solid #eceef2",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span className="kept-icon-badge blue">
-              <Sparkles size={15} />
+      <div className="brutal-pfp-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="brutal-pfp-header">
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span className="brutal-pfp-badge">
+              <Sparkles size={16} />
             </span>
             <div>
-              <strong style={{ fontSize: "1.05rem", color: "#111315" }}>
-                Select Profile Avatar (PFP Gallery)
+              <strong className="brutal-pfp-title">
+                Select Profile Avatar
               </strong>
-              <div style={{ fontSize: "0.78rem", color: "#6b7280" }}>
-                Organized by style section · or upload an image from your local drive
+              <div className="brutal-pfp-subtitle">
+                Upload an image from your local drive
               </div>
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <label className="pfp-upload-label" style={{ margin: 0 }}>
-              <Camera size={13} />
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+            <label className="brutal-btn blue" style={{ margin: 0 }}>
+              <Camera size={14} />
               <span>Upload from Drive</span>
               <input
                 type="file"
@@ -783,126 +757,43 @@ export function AvatarPickerModal({
                 }}
               />
             </label>
-            <button type="button" className="admin-mini-btn" onClick={onClose}>
-              <X size={14} /> Close
+            <button type="button" className="brutal-btn" onClick={onClose}>
+              <X size={14} />
+              <span>Close</span>
             </button>
           </div>
         </div>
 
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14, marginBottom: 10 }}>
-          {["All", ...AVATAR_CATEGORIES].map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className={`kept-seg-btn ${activeCat === cat ? "active" : ""}`}
-              style={{
-                background: activeCat === cat ? "#111315" : "#f3f4f6",
-                color: activeCat === cat ? "#ffffff" : "#374151",
-                borderRadius: 999,
-                padding: "5px 12px",
-                fontSize: "0.76rem",
-                fontWeight: 600,
-              }}
-              onClick={() => setActiveCat(cat)}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ overflowY: "auto", paddingRight: 4, flex: 1 }}>
-          {visibleSections.map((section) => (
-            <div key={section.title} style={{ marginTop: 14 }}>
-              <div
-                style={{
-                  fontSize: "0.74rem",
-                  fontWeight: 700,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                  color: "#6b7280",
-                  marginBottom: 8,
-                  paddingBottom: 4,
-                  borderBottom: "1px solid #f1f5f9",
-                }}
-              >
-                {section.title} ({section.items.length})
-              </div>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))",
-                  gap: 10,
-                }}
-              >
-                {section.items.map((preset) => {
-                  const isSelected = selectedUrl === preset.url;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        onSelect(preset.url);
-                        onClose();
-                      }}
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "center",
-                        gap: 6,
-                        padding: 10,
-                        borderRadius: 12,
-                        border: isSelected ? "2px solid #2563eb" : "1px solid #e5e7eb",
-                        background: isSelected ? "#eff6ff" : "#ffffff",
-                        cursor: "pointer",
-                        position: "relative",
-                      }}
-                    >
-                      <img
-                        src={preset.url}
-                        alt={preset.label}
-                        style={{
-                          width: 48,
-                          height: 48,
-                          borderRadius: "50%",
-                          objectFit: "cover",
-                          border: "1px solid rgba(15,23,42,0.1)",
-                        }}
-                      />
-                      <span
-                        style={{
-                          fontSize: "0.72rem",
-                          fontWeight: 600,
-                          color: isSelected ? "#1d4ed8" : "#374151",
-                          textAlign: "center",
-                        }}
-                      >
-                        {preset.label}
-                      </span>
-                      {isSelected && (
-                        <span
-                          style={{
-                            position: "absolute",
-                            top: 6,
-                            right: 6,
-                            width: 16,
-                            height: 16,
-                            borderRadius: "50%",
-                            background: "#2563eb",
-                            color: "#fff",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Check size={10} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+        <div className="brutal-pfp-body">
+          <div className="brutal-pfp-grid">
+            {AVATAR_PRESETS.map((preset) => {
+              const isSelected = selectedUrl === preset.url;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-label={preset.label}
+                  className={`brutal-pfp-card ${isSelected ? "selected" : ""}`}
+                  onClick={() => {
+                    onSelect(preset.url);
+                    onClose();
+                  }}
+                >
+                  <img
+                    src={preset.url}
+                    alt={preset.label}
+                    loading="lazy"
+                    className="brutal-pfp-avatar"
+                  />
+                  {isSelected && (
+                    <span className="brutal-pfp-check" aria-hidden="true">
+                      <Check size={11} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
@@ -1010,7 +901,7 @@ export function CourseIconPickerModal({
               type="button"
               className={`kept-seg-btn ${activeCat === cat ? "active" : ""}`}
               style={{
-                background: activeCat === cat ? "#111315" : "#f3f4f6",
+                background: activeCat === cat ? "#2563eb" : "#f3f4f6",
                 color: activeCat === cat ? "#ffffff" : "#374151",
                 borderRadius: 999,
                 padding: "5px 11px",

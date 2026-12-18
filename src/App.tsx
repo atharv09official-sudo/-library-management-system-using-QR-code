@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Activity,
@@ -38,18 +38,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { TegakiRenderer } from "tegaki/react";
-import caveat from "tegaki/fonts/caveat";
-import BookshelfCoverFlip from "./components/BookshelfCoverFlip";
 import { ShelfPlanter } from "./components/ShelfPlanter";
 import { KeptActivityChart, KeptTickMeter } from "./components/KeptDashboardWidgets";
-import {
-  AdminIntakePopupModal,
-  AvatarPickerModal,
-  CourseIconPickerModal,
-  StudentAllotmentConsentModal,
-} from "./components/RfidModals";
-import liquidGL from "./lib/liquidGL";
 import type { LiquidGLLens } from "./lib/liquidGL";
 import logoSvg from "./assets/logo.svg";
 import {
@@ -79,6 +69,31 @@ import {
   BOOK_LOGO_CATALOG,
 } from "./data/assetCatalog";
 import "./App.css";
+
+const TegakiRenderer = lazy(() => import("./components/HeroCallout"));
+const BookshelfCoverFlip = lazy(() => import("./components/BookshelfCoverFlip"));
+const AdminIntakePopupModal = lazy(() =>
+  import("./components/RfidModals").then((module) => ({ default: module.AdminIntakePopupModal }))
+);
+const StudentAllotmentConsentModal = lazy(() =>
+  import("./components/RfidModals").then((module) => ({ default: module.StudentAllotmentConsentModal }))
+);
+const AvatarPickerModal = lazy(() =>
+  import("./components/RfidModals").then((module) => ({ default: module.AvatarPickerModal }))
+);
+const CourseIconPickerModal = lazy(() =>
+  import("./components/RfidModals").then((module) => ({ default: module.CourseIconPickerModal }))
+);
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+
+function apiUrl(path: string) {
+  return `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function apiFetch(path: string, init?: RequestInit) {
+  return fetch(apiUrl(path), init);
+}
 
 type PortalView = "overview" | "student" | "admin";
 type StudentTab =
@@ -227,7 +242,7 @@ function withBookDefaults(list: BookEdition[]): BookEdition[] {
 
 export function App() {
   const [view, setViewState] = useState<PortalView>(() => getViewFromUrl());
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const scrollProgressRef = useRef<HTMLDivElement>(null);
   const [books, setBooks] = useState<BookEdition[]>(LIBRARY_BOOKS);
   const [students, setStudents] = useState<StudentMember[]>(PROJECT_TEAM);
   const [searchQuery, setSearchQuery] = useState("");
@@ -366,10 +381,12 @@ export function App() {
       raf = requestAnimationFrame(() => {
         const doc = document.documentElement;
         const max = Math.max(1, doc.scrollHeight - window.innerHeight);
-        setScrollProgress(Math.min(1, Math.max(0, window.scrollY / max)));
+        const progress = Math.min(1, Math.max(0, window.scrollY / max));
+        scrollProgressRef.current?.style.setProperty("transform", `scaleX(${progress})`);
       });
     };
     window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("scroll", onScroll);
@@ -379,7 +396,7 @@ export function App() {
   // Load public books only on initial load
   useEffect(() => {
     let active = true;
-    fetch("/api/books")
+    apiFetch("/api/books")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
@@ -398,12 +415,22 @@ export function App() {
   // naughtyduk/liquidGL WebGPU/WebGL real-time refractive glassmorphism on overview
   useEffect(() => {
     if (view !== "overview") return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const compactViewport = window.matchMedia("(max-width: 760px)").matches;
+    const lowCoreDevice = navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4;
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+      ?.saveData;
+    if (reducedMotion || compactViewport || lowCoreDevice || saveData) return;
+
     let cancelled = false;
     const activeLenses: LiquidGLLens[] = [];
 
     const timer = window.setTimeout(() => {
       if (cancelled) return;
-      try {
+      void import("./lib/liquidGL")
+        .then(({ default: liquidGL }) => {
+        if (cancelled) return;
+        try {
         const panes = liquidGL({
           target: ".liquid-gl-pane",
           snapshot: "#top",
@@ -426,35 +453,15 @@ export function App() {
         if (Array.isArray(panes)) activeLenses.push(...panes);
         else if (panes) activeLenses.push(panes);
 
-        const showcaseLens = liquidGL({
-          target: "#liquid-gl-lens",
-          snapshot: "#top",
-          resolution: 1.5,
-          zIndex: 6,
-          refraction: 0.025,
-          aberration: 0.55,
-          bevelDepth: 0.14,
-          bevelWidth: 0.22,
-          frost: 1.0,
-          shadow: true,
-          specular: true,
-          reveal: "none",
-          draggable: true,
-          interaction: "fluid",
-          interactionStrength: 0.5,
-          interactionRadius: 0.45,
-          interactionViscosity: 0.55,
-          magnify: 1.06,
-          tint: "rgba(255, 255, 255, 0.2)",
-        });
-        if (Array.isArray(showcaseLens)) activeLenses.push(...showcaseLens);
-        else if (showcaseLens) activeLenses.push(showcaseLens);
-
         liquidGL.registerDynamic?.(".shelf-stage");
         liquidGL.syncWith?.({ gsap: false });
-      } catch {
-        // Fallback to CSS backdrop-filter surfaces
-      }
+        } catch {
+          // Keep the CSS glass fallback if GPU initialization fails.
+        }
+        })
+        .catch(() => {
+          // Keep the CSS glass fallback if the optional renderer fails to load.
+        });
     }, 240);
 
     return () => {
@@ -561,7 +568,7 @@ export function App() {
     const tok = tokenOverride || authToken;
     if (!tok || tok.startsWith("local-")) return;
     try {
-      const res = await fetch("/api/admin/state", {
+      const res = await apiFetch("/api/admin/state", {
         headers: { Authorization: `Bearer ${tok}` },
       });
       if (res.ok) {
@@ -577,7 +584,7 @@ export function App() {
     const tok = tokenOverride || authToken;
     if (!tok || tok.startsWith("local-")) return;
     try {
-      const res = await fetch("/api/student/dashboard", {
+      const res = await apiFetch("/api/student/dashboard", {
         headers: { Authorization: `Bearer ${tok}` },
       });
       if (res.ok) {
@@ -592,7 +599,7 @@ export function App() {
   // Real-time SSE listener for ESP32 scans & allotment state changes
   useEffect(() => {
     if (!authToken || authToken.startsWith("local-") || typeof EventSource === "undefined") return;
-    const es = new EventSource("/api/events");
+    const es = new EventSource(apiUrl("/api/events"));
     const onRfidScan = (ev: MessageEvent) => {
       try {
         const payload = JSON.parse(ev.data);
@@ -626,7 +633,7 @@ export function App() {
     e.preventDefault();
     setStuLoginError(null);
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -678,7 +685,7 @@ export function App() {
     e.preventDefault();
     setAdminLoginError(null);
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -707,7 +714,7 @@ export function App() {
 
   const handleLogout = async () => {
     if (authToken && !authToken.startsWith("local-")) {
-      fetch("/api/auth/logout", {
+      apiFetch("/api/auth/logout", {
         method: "POST",
         headers: { Authorization: `Bearer ${authToken}` },
       }).catch(() => {});
@@ -752,7 +759,7 @@ export function App() {
     setSavingProfile(true);
     setProfileMsg(null);
     try {
-      const res = await fetch("/api/student/profile", {
+      const res = await apiFetch("/api/student/profile", {
         method: "PUT",
         headers: authHeaders(),
         body: JSON.stringify(profileDraft),
@@ -821,7 +828,7 @@ export function App() {
     setEspBusy(true);
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/rfid/scan", {
+      const res = await apiFetch("/api/rfid/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -857,7 +864,7 @@ export function App() {
   const handleAdminAllocate = async (bookUid: string, studentEnrolmentNo: string): Promise<boolean> => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/allocate", {
+      const res = await apiFetch("/api/admin/allocate", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ bookRfidUid: bookUid, studentEnrolmentNo }),
@@ -887,7 +894,7 @@ export function App() {
     coverSrc: string;
   }): Promise<BookEdition | null> => {
     try {
-      const res = await fetch("/api/admin/books", {
+      const res = await apiFetch("/api/admin/books", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(payload),
@@ -910,7 +917,7 @@ export function App() {
     payload: { decision: "consent" | "decline"; pickupSlot?: string; consentAccepted?: boolean }
   ): Promise<boolean> => {
     try {
-      const res = await fetch(`/api/student/allotments/${allotmentId}/respond`, {
+      const res = await apiFetch(`/api/student/allotments/${allotmentId}/respond`, {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(payload),
@@ -934,7 +941,7 @@ export function App() {
     setSecuringBookUid(uid);
     setProfileMsg(null);
     try {
-      const res = await fetch("/api/student/books/secure", {
+      const res = await apiFetch("/api/student/books/secure", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ rfidUid: uid }),
@@ -966,7 +973,7 @@ export function App() {
   const handleUpdateBookStock = async (rfidUid: string, delta: number) => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/books/stock", {
+      const res = await apiFetch("/api/admin/books/stock", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ rfidUid, delta }),
@@ -986,7 +993,7 @@ export function App() {
   const handlePayPenalty = async (id: string) => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/penalties/pay", {
+      const res = await apiFetch("/api/admin/penalties/pay", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ id }),
@@ -1006,7 +1013,7 @@ export function App() {
   const handleRunScheduler = async () => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/scheduler/run", {
+      const res = await apiFetch("/api/admin/scheduler/run", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ forceSend: true }),
@@ -1021,7 +1028,7 @@ export function App() {
 
   const handleClearAdminAlerts = async () => {
     try {
-      await fetch("/api/admin/alerts/clear", { method: "POST", headers: authHeaders() });
+      await apiFetch("/api/admin/alerts/clear", { method: "POST", headers: authHeaders() });
     } catch {
       // Ignore
     }
@@ -1054,7 +1061,7 @@ export function App() {
     setAdminMsg(null);
     const chosenCover = newBookCoverSrc.trim() || BOOK_COVER_PICTURE_PRESETS[0].url;
     try {
-      const res = await fetch("/api/admin/books", {
+      const res = await apiFetch("/api/admin/books", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -1141,7 +1148,7 @@ export function App() {
       status: "Active",
     };
     try {
-      const res = await fetch("/api/admin/students", {
+      const res = await apiFetch("/api/admin/students", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(newStudent),
@@ -1172,7 +1179,7 @@ export function App() {
   const handleToggleUserStatus = async (enrolmentNo: string) => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/students/status", {
+      const res = await apiFetch("/api/admin/students/status", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ enrolmentNo }),
@@ -1205,7 +1212,7 @@ export function App() {
     setSavingSettings(true);
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/settings", {
+      const res = await apiFetch("/api/admin/settings", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify(settings),
@@ -1227,7 +1234,7 @@ export function App() {
   const handleTestChannel = async (channel: "gmail" | "sms") => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/settings/test", {
+      const res = await apiFetch("/api/admin/settings/test", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ channel }),
@@ -1248,7 +1255,7 @@ export function App() {
     setSavingAlertReq(true);
     setAlertRequestMsg(null);
     try {
-      const res = await fetch("/api/student/alert-request", {
+      const res = await apiFetch("/api/student/alert-request", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -1304,7 +1311,7 @@ export function App() {
   ) => {
     setAdminMsg(null);
     try {
-      const res = await fetch("/api/admin/students/alert-permission", {
+      const res = await apiFetch("/api/admin/students/alert-permission", {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({ enrolmentNo, alertPermission }),
@@ -1342,11 +1349,12 @@ export function App() {
         <div className="orb orb-1" />
         <div className="orb orb-2" />
         <div className="orb orb-3" />
-        <FloatingPolygonsBackground />
+        <FloatingPolygonsBackground enabled={view === "overview"} />
       </div>
       <div
+        ref={scrollProgressRef}
         className="scroll-progress-bar"
-        style={{ transform: `scaleX(${scrollProgress})` }}
+        style={{ transform: "scaleX(0)" }}
         aria-hidden="true"
       />
 
@@ -1434,12 +1442,9 @@ export function App() {
                   </h1>
 
                   <div className="tegaki-callout" aria-label="Scan. Borrow. Discover.">
-                    <TegakiRenderer
-                      font={caveat}
-                      style={{ fontSize: "32px", color: "#e63946" }}
-                    >
-                      Scan. Borrow. Discover.
-                    </TegakiRenderer>
+                    <Suspense fallback={<span>Scan. Borrow. Discover.</span>}>
+                      <TegakiRenderer />
+                    </Suspense>
                   </div>
 
                   <div className="hero-actions">
@@ -1454,43 +1459,34 @@ export function App() {
                       Live Catalogue
                     </InteractiveHoverButton>
                   </div>
-
-                  <div className="liquid-gl-lens-dock">
-                    <div
-                      id="liquid-gl-lens"
-                      className="liquid-gl-draggable-pill"
-                      title="Drag this Liquid Glass lens across the page"
-                    >
-                      <span className="liquid-gl-dot" aria-hidden="true" />
-                      <span>Drag Liquid Glass Lens · WebGPU / WebGL Refraction</span>
-                    </div>
-                  </div>
                 </div>
 
                 <div className="shelf-stage">
                   <ShelfPlanter side="left" />
-                  <BookshelfCoverFlip
-                    key={books.length}
-                    books={books}
-                    size={680}
-                    imageFit="full"
-                    spineWidth={books.length > 8 ? 11.5 : 14}
-                    monogram="Q"
-                    advanced={{
-                      autoPlay: true,
-                      gap: books.length > 8 ? 2.2 : 3,
-                      floorColor: "#192433",
-                      floorOpacity: 16,
-                      shadowOpacity: 28,
-                      rowOffset: -6,
-                    }}
-                    style={{
-                      width: "100%",
-                      height: "100%",
-                      minWidth: 0,
-                      minHeight: 0,
-                    }}
-                  />
+                  <Suspense fallback={<div className="shelf-loading" aria-hidden="true" />}>
+                    <BookshelfCoverFlip
+                      key={books.length}
+                      books={books}
+                      size={680}
+                      imageFit="full"
+                      spineWidth={books.length > 8 ? 11.5 : 14}
+                      monogram="Q"
+                      advanced={{
+                        autoPlay: true,
+                        gap: books.length > 8 ? 2.2 : 3,
+                        floorColor: "#192433",
+                        floorOpacity: 16,
+                        shadowOpacity: 28,
+                        rowOffset: -6,
+                      }}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        minWidth: 0,
+                        minHeight: 0,
+                      }}
+                    />
+                  </Suspense>
                   <ShelfPlanter side="right" />
                 </div>
 
@@ -2449,9 +2445,9 @@ export function App() {
                                 type="button"
                                 className="kept-mini-btn"
                                 style={{
-                                  background: "#111315",
+                                  background: "#2563eb",
                                   color: "#ffffff",
-                                  borderColor: "#111315",
+                                  borderColor: "#2563eb",
                                   display: "inline-flex",
                                   alignItems: "center",
                                   gap: 6,
@@ -5497,30 +5493,34 @@ export function App() {
       )}
 
       {intakePopupScan && authRole === "admin" && (
-        <AdminIntakePopupModal
-          scan={intakePopupScan}
-          books={books}
-          students={students}
-          allotments={allotments}
-          penalties={penalties}
-          issueLimit={settings.issueLimit}
-          onClose={() => setIntakePopupScan(null)}
-          onAllocate={handleAdminAllocate}
-          onQuickRegisterBook={handleQuickRegisterTagBook}
-        />
+        <Suspense fallback={null}>
+          <AdminIntakePopupModal
+            scan={intakePopupScan}
+            books={books}
+            students={students}
+            allotments={allotments}
+            penalties={penalties}
+            issueLimit={settings.issueLimit}
+            onClose={() => setIntakePopupScan(null)}
+            onAllocate={handleAdminAllocate}
+            onQuickRegisterBook={handleQuickRegisterTagBook}
+          />
+        </Suspense>
       )}
 
       {activeConsentPopup && authRole === "student" && (
-        <StudentAllotmentConsentModal
-          allotment={activeConsentPopup}
-          book={books.find(
-            (b) => (b.rfidUid || b.qrCode) === activeConsentPopup.book_rfid_uid
-          )}
-          loanDays={activeConsentPopup.loan_days || settings.loanDays}
-          penaltyRate={activeConsentPopup.penalty_rate || settings.penaltyRate}
-          onClose={() => setActiveConsentPopup(null)}
-          onRespond={handleStudentRespondAllotment}
-        />
+        <Suspense fallback={null}>
+          <StudentAllotmentConsentModal
+            allotment={activeConsentPopup}
+            book={books.find(
+              (b) => (b.rfidUid || b.qrCode) === activeConsentPopup.book_rfid_uid
+            )}
+            loanDays={activeConsentPopup.loan_days || settings.loanDays}
+            penaltyRate={activeConsentPopup.penalty_rate || settings.penaltyRate}
+            onClose={() => setActiveConsentPopup(null)}
+            onRespond={handleStudentRespondAllotment}
+          />
+        </Suspense>
       )}
 
       {selectedBook && (
@@ -5603,32 +5603,36 @@ export function App() {
       )}
 
       {avatarPickerTarget && (
-        <AvatarPickerModal
-          selectedUrl={
-            avatarPickerTarget === "student-profile"
-              ? profileDraft?.avatarUrl || AVATAR_PRESETS[0].url
-              : newStuAvatarUrl
-          }
-          onSelect={(url) => {
-            if (avatarPickerTarget === "student-profile") {
-              setProfileDraft((d) => (d ? { ...d, avatarUrl: url } : d));
-            } else {
-              setNewStuAvatarUrl(url);
+        <Suspense fallback={null}>
+          <AvatarPickerModal
+            selectedUrl={
+              avatarPickerTarget === "student-profile"
+                ? profileDraft?.avatarUrl || AVATAR_PRESETS[0].url
+                : newStuAvatarUrl
             }
-          }}
-          onUploadFile={
-            avatarPickerTarget === "student-profile" ? handlePfpFileChange : handleNewStuPfpUpload
-          }
-          onClose={() => setAvatarPickerTarget(null)}
-        />
+            onSelect={(url) => {
+              if (avatarPickerTarget === "student-profile") {
+                setProfileDraft((d) => (d ? { ...d, avatarUrl: url } : d));
+              } else {
+                setNewStuAvatarUrl(url);
+              }
+            }}
+            onUploadFile={
+              avatarPickerTarget === "student-profile" ? handlePfpFileChange : handleNewStuPfpUpload
+            }
+            onClose={() => setAvatarPickerTarget(null)}
+          />
+        </Suspense>
       )}
 
       {showCourseIconPicker && (
-        <CourseIconPickerModal
-          selectedUrl={newBookIconUrl}
-          onSelect={(url) => setNewBookIconUrl(url)}
-          onClose={() => setShowCourseIconPicker(false)}
-        />
+        <Suspense fallback={null}>
+          <CourseIconPickerModal
+            selectedUrl={newBookIconUrl}
+            onSelect={(url) => setNewBookIconUrl(url)}
+            onClose={() => setShowCourseIconPicker(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

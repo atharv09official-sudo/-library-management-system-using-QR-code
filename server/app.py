@@ -18,13 +18,31 @@ from flask import Flask, Response, jsonify, request, send_from_directory, stream
 BASE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = BASE_DIR.parent
 DIST_DIR = ROOT_DIR / "dist"
-DB_PATH = BASE_DIR / "library.db"
+DB_PATH = Path(os.environ.get("LIBRARY_DB_PATH", str(BASE_DIR / "library.db")))
 PORT = int(os.environ.get("PORT", "3001"))
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "librarian")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "ycp@2026")
 
 app = Flask(__name__, static_folder=None)
+FRONTEND_ORIGINS = {
+    origin.strip().rstrip("/")
+    for origin in os.environ.get(
+        "FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+}
+
+
+@app.after_request
+def add_frontend_cors(response: Response) -> Response:
+    origin = request.headers.get("Origin", "").rstrip("/")
+    if origin in FRONTEND_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        response.headers["Vary"] = "Origin"
+    return response
 
 db_lock = threading.RLock()
 sse_lock = threading.Lock()
@@ -63,6 +81,7 @@ def get_conn() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with db_lock:
         conn = get_conn()
         cur = conn.cursor()

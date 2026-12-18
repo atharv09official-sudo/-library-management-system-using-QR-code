@@ -2178,17 +2178,19 @@
   gap: 7px;
   border-radius: 9px;
   border: none;
-  background: #111315;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
   color: #ffffff;
   font-size: 0.83rem;
   font-weight: 600;
   cursor: pointer;
   margin-bottom: 14px;
-  transition: background 0.16s ease, transform 0.12s ease;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
+  transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
 }
 
 .kept-primary-black-btn:hover {
-  background: #23272e;
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
 }
 
 .kept-primary-black-btn.inline {
@@ -3210,52 +3212,6 @@
   z-index: 3;
 }
 
-.liquid-gl-lens-dock {
-  display: flex;
-  justify-content: center;
-  margin-top: 14px;
-}
-
-.liquid-gl-draggable-pill {
-  position: relative;
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
-  border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.24);
-  backdrop-filter: blur(14px) saturate(185%);
-  -webkit-backdrop-filter: blur(14px) saturate(185%);
-  box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.4),
-    0 14px 32px rgba(19, 36, 56, 0.12);
-  color: var(--dusk-700);
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: grab;
-  user-select: none;
-}
-
-.liquid-gl-draggable-pill:active {
-  cursor: grabbing;
-}
-
-.liquid-gl-draggable-pill > * {
-  position: relative;
-  z-index: 3;
-}
-
-.liquid-gl-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #3772ff, #52b788);
-  box-shadow: 0 0 8px rgba(55, 114, 255, 0.55);
-}
-
 /* ── Real Book Picture Frames & Folder Logo Badges ── */
 .edition-picture-frame {
   position: relative;
@@ -3585,6 +3541,129 @@
 
 .brutal-btn.blue {
   background: #bfdbfe;
+}
+
+/* ── Neo-Brutalist PFP Gallery Modal ── */
+.brutal-pfp-modal {
+  width: 100%;
+  max-width: 780px;
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fdf8ec;
+  border: 2.5px solid #18181b;
+  box-shadow: 8px 8px 0px #18181b;
+  color: #18181b;
+}
+
+.brutal-pfp-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px;
+  background: #dbeafe;
+  border-bottom: 2.5px solid #18181b;
+}
+
+.brutal-pfp-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 2px solid #18181b;
+  box-shadow: 3px 3px 0px #18181b;
+  background: #fef3c7;
+  color: #18181b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brutal-pfp-title {
+  display: block;
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #18181b;
+}
+
+.brutal-pfp-subtitle {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #3f3f46;
+  margin-top: 2px;
+}
+
+.brutal-pfp-body {
+  padding: 18px 22px 22px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.brutal-pfp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 12px;
+}
+
+.brutal-pfp-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1 / 1;
+  padding: 8px;
+  border-radius: 12px;
+  border: 2px solid #18181b;
+  box-shadow: 3px 3px 0px #18181b;
+  background: #ffffff;
+  color: #18181b;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease;
+}
+
+.brutal-pfp-card:hover {
+  transform: translate(-1.5px, -1.5px);
+  box-shadow: 5px 5px 0px #18181b;
+  background: #fef9c3;
+}
+
+.brutal-pfp-card:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0px #18181b;
+}
+
+.brutal-pfp-card.selected {
+  background: #bbf7d0;
+  box-shadow: 5px 5px 0px #18181b;
+}
+
+.brutal-pfp-avatar {
+  width: 62px;
+  height: 62px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 2px solid #18181b;
+  background: #fdf8ec;
+}
+
+.brutal-pfp-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 2px solid #18181b;
+  background: #fde047;
+  color: #18181b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Mobile layout refinements: keep navigation, cards, and controls within the viewport. */

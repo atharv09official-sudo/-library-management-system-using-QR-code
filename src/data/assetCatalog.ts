@@ -41,35 +41,10 @@ import kaggleLogo from "../../assets/All_logo_and_pictures-main/social icons/kag
 import vscodeLogo from "../../assets/All_logo_and_pictures-main/text editors/vscode.svg";
 import androidStudioLogo from "../../assets/All_logo_and_pictures-main/ides/android-studio.svg";
 
-import vibrent1 from "../../assets/AVAtars/vibrent_1.png";
-import vibrent4 from "../../assets/AVAtars/vibrent_4.png";
-import vibrent8 from "../../assets/AVAtars/vibrent_8.png";
-import vibrent12 from "../../assets/AVAtars/vibrent_12.png";
-import vibrent19 from "../../assets/AVAtars/vibrent_19.png";
-import vibrent22 from "../../assets/AVAtars/vibrent_22.png";
-import vibrent25 from "../../assets/AVAtars/vibrent_25.png";
-import vibrent27 from "../../assets/AVAtars/vibrent_27.png";
-
-import notion2 from "../../assets/AVAtars/notion_2.png";
-import notion5 from "../../assets/AVAtars/notion_5.png";
-import notion9 from "../../assets/AVAtars/notion_9.png";
-import notion11 from "../../assets/AVAtars/notion_11.png";
-import notion14 from "../../assets/AVAtars/notion_14.png";
-import notion15 from "../../assets/AVAtars/notion_15.png";
-
-import toon3 from "../../assets/AVAtars/toon_3.png";
-import toon7 from "../../assets/AVAtars/toon_7.png";
-import toon9 from "../../assets/AVAtars/toon_9.png";
-import bluey2 from "../../assets/AVAtars/bluey_2.png";
-import bluey5 from "../../assets/AVAtars/bluey_5.png";
-import bluey8 from "../../assets/AVAtars/bluey_8.png";
-
-import teams2 from "../../assets/AVAtars/teams_2.png";
-import teams4 from "../../assets/AVAtars/teams_4.png";
-import teams7 from "../../assets/AVAtars/teams_7.png";
-import upstream3 from "../../assets/AVAtars/upstream_3.png";
-import upstream6 from "../../assets/AVAtars/upstream_6.png";
-import upstream11 from "../../assets/AVAtars/upstream_11.png";
+const AVATAR_IMAGE_MODULES = import.meta.glob<string>("../../assets/AVAtars/*.png", {
+  eager: true,
+  import: "default",
+});
 
 export const BOOK_LOGO_CATEGORIES = [
   "Languages & Core CS",
@@ -131,37 +106,88 @@ export const AVATAR_CATEGORIES = [
   "Studio & Teams",
 ] as const;
 
-export const AVATAR_PRESETS = [
-  { id: "vibrent-4", label: "Coral Pop", category: "Vibrant Portraits", url: vibrent4 },
-  { id: "vibrent-12", label: "Azure Glow", category: "Vibrant Portraits", url: vibrent12 },
-  { id: "vibrent-1", label: "Cobalt Vibe", category: "Vibrant Portraits", url: vibrent1 },
-  { id: "vibrent-8", label: "Neon Mint", category: "Vibrant Portraits", url: vibrent8 },
-  { id: "vibrent-19", label: "Lavender Dusk", category: "Vibrant Portraits", url: vibrent19 },
-  { id: "vibrent-22", label: "Sunset Halo", category: "Vibrant Portraits", url: vibrent22 },
-  { id: "vibrent-25", label: "Teal Pulse", category: "Vibrant Portraits", url: vibrent25 },
-  { id: "vibrent-27", label: "Berry Ink", category: "Vibrant Portraits", url: vibrent27 },
+const AVATAR_LABEL_OVERRIDES: Record<string, string> = {
+  "vibrent-4": "Coral Pop",
+  "vibrent-12": "Azure Glow",
+  "vibrent-1": "Cobalt Vibe",
+  "vibrent-8": "Neon Mint",
+  "vibrent-19": "Lavender Dusk",
+  "vibrent-22": "Sunset Halo",
+  "vibrent-25": "Teal Pulse",
+  "vibrent-27": "Berry Ink",
+  "notion-9": "Scholar Sketch",
+  "notion-2": "Minimalist",
+  "notion-5": "Glasses Study",
+  "notion-11": "Focus Line",
+  "notion-14": "Clean Ink",
+  "notion-15": "Library Note",
+  "toon-3": "Animated Hero",
+  "toon-7": "Campus Toon",
+  "toon-9": "Studio Sketch",
+  "bluey-2": "Bluey Classic",
+  "bluey-5": "Bluey Pastel",
+  "bluey-8": "Bluey Bright",
+  "teams-4": "Team Lead",
+  "teams-2": "Team Analyst",
+  "teams-7": "Team Engineer",
+  "upstream-6": "Warm Canvas",
+  "upstream-3": "Cream Portrait",
+  "upstream-11": "Soft Horizon",
+};
 
-  { id: "notion-9", label: "Scholar Sketch", category: "Notion Sketches", url: notion9 },
-  { id: "notion-2", label: "Minimalist", category: "Notion Sketches", url: notion2 },
-  { id: "notion-5", label: "Glasses Study", category: "Notion Sketches", url: notion5 },
-  { id: "notion-11", label: "Focus Line", category: "Notion Sketches", url: notion11 },
-  { id: "notion-14", label: "Clean Ink", category: "Notion Sketches", url: notion14 },
-  { id: "notion-15", label: "Library Note", category: "Notion Sketches", url: notion15 },
+const AVATAR_GROUP_ORDER: Record<string, number> = {
+  vibrent: 0,
+  notion: 1,
+  toon: 2,
+  bluey: 3,
+  teams: 4,
+  upstream: 5,
+};
 
-  { id: "toon-3", label: "Animated Hero", category: "Cartoon & Bluey", url: toon3 },
-  { id: "toon-7", label: "Campus Toon", category: "Cartoon & Bluey", url: toon7 },
-  { id: "toon-9", label: "Studio Sketch", category: "Cartoon & Bluey", url: toon9 },
-  { id: "bluey-2", label: "Bluey Classic", category: "Cartoon & Bluey", url: bluey2 },
-  { id: "bluey-5", label: "Bluey Pastel", category: "Cartoon & Bluey", url: bluey5 },
-  { id: "bluey-8", label: "Bluey Bright", category: "Cartoon & Bluey", url: bluey8 },
+const AVATAR_GROUP_CATEGORY: Record<string, (typeof AVATAR_CATEGORIES)[number]> = {
+  vibrent: "Vibrant Portraits",
+  notion: "Notion Sketches",
+  toon: "Cartoon & Bluey",
+  bluey: "Cartoon & Bluey",
+  teams: "Studio & Teams",
+  upstream: "Studio & Teams",
+};
 
-  { id: "teams-4", label: "Team Lead", category: "Studio & Teams", url: teams4 },
-  { id: "teams-2", label: "Team Analyst", category: "Studio & Teams", url: teams2 },
-  { id: "teams-7", label: "Team Engineer", category: "Studio & Teams", url: teams7 },
-  { id: "upstream-6", label: "Warm Canvas", category: "Studio & Teams", url: upstream6 },
-  { id: "upstream-3", label: "Cream Portrait", category: "Studio & Teams", url: upstream3 },
-  { id: "upstream-11", label: "Soft Horizon", category: "Studio & Teams", url: upstream11 },
-] as const;
+const AVATAR_GROUP_PREFIX: Record<string, string> = {
+  vibrent: "Vibrant",
+  notion: "Notion",
+  toon: "Toon",
+  bluey: "Bluey",
+  teams: "Teams",
+  upstream: "Upstream",
+};
+
+export interface AvatarPreset {
+  id: string;
+  label: string;
+  category: string;
+  url: string;
+}
+
+export const AVATAR_PRESETS: readonly AvatarPreset[] = Object.entries(AVATAR_IMAGE_MODULES)
+  .map(([path, url]) => {
+    const filename = path.split("/").pop()?.replace(/\.png$/i, "") ?? path;
+    const [group = "avatar", numStr = "0"] = filename.split("_");
+    const num = Number.parseInt(numStr, 10) || 0;
+    const id = `${group}-${numStr}`;
+    const label =
+      AVATAR_LABEL_OVERRIDES[id] ??
+      `${AVATAR_GROUP_PREFIX[group] ?? group} #${num || numStr}`;
+    const category = AVATAR_GROUP_CATEGORY[group] ?? "Vibrant Portraits";
+    return { id, label, category, url, group, num };
+  })
+  .sort((a, b) => {
+    const orderA = AVATAR_GROUP_ORDER[a.group] ?? 99;
+    const orderB = AVATAR_GROUP_ORDER[b.group] ?? 99;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.num - b.num;
+  })
+  .map(({ id, label, category, url }) => ({ id, label, category, url }));
 
 export const BOOK_COVER_PICTURE_PRESETS = [
   {

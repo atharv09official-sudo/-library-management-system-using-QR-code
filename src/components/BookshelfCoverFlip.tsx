@@ -546,12 +546,14 @@ function __OriginkitBase_BookshelfCoverFlip(props: any) {
         let raf = 0
         let last = -1
         let visible = true
+        const frameInterval = 1000 / 30
         const tick = (now: number) => {
             if (!visible) {
                 raf = 0
                 return
             }
             raf = requestAnimationFrame(tick)
+            if (last >= 0 && now - last < frameInterval) return
             const dt = last < 0 ? 0 : Math.min((now - last) / 1000, 1 / 20)
             last = now
             const s = stRef.current

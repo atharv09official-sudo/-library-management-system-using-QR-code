@@ -330,10 +330,11 @@ export function ArchitectureFlow({ layers }: { layers: ArchitectureLayer[] }) {
  * FloatingPolygonsBackground — AqvaFusion 3D wireframe octahedrons & sparkles
  * Lightweight 3D canvas projection in Powder Blue, Dusk Blue, and Electric Cobalt.
  */
-export function FloatingPolygonsBackground() {
+export function FloatingPolygonsBackground({ enabled = true }: { enabled?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
+    if (!enabled) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -343,6 +344,8 @@ export function FloatingPolygonsBackground() {
     if (mq?.matches) return;
 
     let raf = 0;
+    let lastFrame = 0;
+    const frameInterval = 1000 / 30;
     let w = (canvas.width = window.innerWidth);
     let h = (canvas.height = window.innerHeight);
 
@@ -400,7 +403,15 @@ export function FloatingPolygonsBackground() {
       alpha: 0.15 + Math.random() * 0.35,
     }));
 
-    const draw = () => {
+    const draw = (now: number) => {
+      if (document.hidden) {
+        raf = 0;
+        return;
+      }
+      raf = requestAnimationFrame(draw);
+      if (now - lastFrame < frameInterval) return;
+      lastFrame = now;
+
       ctx.clearRect(0, 0, w, h);
 
       for (const sp of sparkles) {
@@ -459,16 +470,26 @@ export function FloatingPolygonsBackground() {
         }
         ctx.restore();
       }
-
-      raf = requestAnimationFrame(draw);
     };
 
-    raf = requestAnimationFrame(draw);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      } else if (!raf) {
+        lastFrame = 0;
+        raf = requestAnimationFrame(draw);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!document.hidden) raf = requestAnimationFrame(draw);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, []);
+  }, [enabled]);
 
   return (
     <canvas

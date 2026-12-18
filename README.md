@@ -1,33 +1,41 @@
-# React + TypeScript + Vite
+# AI RFID Library Management System
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Vercel deployment
 
-Currently, two official plugins are available:
+The React/Vite frontend is deployed to Vercel as a static site. The Flask API
+uses SQLite and Server-Sent Events, so host it on a persistent service that
+supports a durable disk and long-lived HTTP streams. Do not deploy
+`server/library.db` as a Vercel Function database: function files are read-only
+outside temporary storage, and local writes are not durable across instances.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Deploy this repository to Vercel with the Vite framework preset. The checked
+   in `vercel.json` sets `npm run build`, `dist`, and the SPA route fallback.
+2. Deploy the Flask service separately with `python server/app.py`, and attach
+   persistent storage. Set `LIBRARY_DB_PATH` to a file on that storage.
+3. Set `ADMIN_USER` and `ADMIN_PASS` on the API host. Set `FRONTEND_ORIGINS` to
+   the exact Vercel production origin and any preview origins that should be
+   allowed, separated by commas.
+4. Set `VITE_API_BASE_URL` in the Vercel project's Production and Preview
+   build environments to the Flask API origin, with no trailing slash. Vite
+   embeds this value in the generated frontend bundle.
+5. Redeploy after changing `VITE_API_BASE_URL`, then verify `/api/health`, sign
+   in, and check the admin RFID event stream against the deployed API.
 
-## React Compiler
+For local development, leave `VITE_API_BASE_URL` unset and run Flask on port
+3001; Vite proxies `/api` requests to it. `FRONTEND_ORIGINS` defaults to local
+Vite origins for development.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+The frontend remains usable with bundled book data if the API is unavailable,
+but sign-in, live inventory, RFID actions, and persistent changes require the
+separately hosted API.
 
-## Expanding the Oxlint configuration
+## Local development
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+Run `npm run dev` in one terminal and `python server/app.py` in another. The Vite
+server proxies `/api` to Flask on port 3001 when `VITE_API_BASE_URL` is unset.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+## Commands
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
-"# -library-management-system-using-QR-code" 
+- `npm run build` type-checks and creates the production bundle.
+- `npm run lint` runs Oxlint.
+- `npm run preview` serves the production bundle locally.
